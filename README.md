@@ -1040,6 +1040,7 @@ WHERE c.user_id <> p.user_id AND c.is_read = 0;
 | 线上页面能打开但提示无法连接服务器 | Pages 构建未带 `VITE_API_BASE_URL`，或 Edge 未部署 | 用 `VITE_API_BASE_URL=https://.../functions/v1/api` 重新构建并推 `gh-pages` |
 | 浏览器控制台 CORS 报错 | `CORS_ORIGIN` 未包含 Pages 域名 | 把 `https://pipi123-gugu.github.io` 加进 Secrets 的 `CORS_ORIGIN` |
 | Pages 打开 404 或 JS/CSS 404 | Pages 未启用 gh-pages，或构建 base 不对 | Settings→Pages 选 gh-pages / root；构建时 `PAGES_BASE=/fanalexam_zpr_vue/` |
+| 未登录打开首页显示「页面走丢了」/ 刷新子页面 404 | 路由 history 未带 base，静态托管缺 SPA 回退 | router 使用 `createWebHistory(import.meta.env.BASE_URL)`；构建插件生成 `dist/404.html` 自动回退并还原深链接 |
 | 登录后刷新又变未登录 | 令牌过期（默认 2h）或换了 JWT_SECRET | 重新登录；本地与 Supabase Secrets 的 `JWT_SECRET` 保持一致 |
 | 点「AI 优化」提示尚未配置 | `AI_API_KEY` 留空 | 本地 `.env` 与 Supabase Secrets 都填 Key（见 7.5） |
 | AI 优化报 502 / 504 | 模型地址/模型名不对或超时 | 核对 `AI_BASE_URL`、`AI_MODEL`，或调大 `AI_TIMEOUT_MS` |
