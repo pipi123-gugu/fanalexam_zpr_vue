@@ -153,8 +153,10 @@ WHERE p.id = ? AND (p.is_public = 1 OR p.user_id = ?)
 ## 四、目录结构
 
 ```
-前端期末/
+PromptWorkshop/
 ├── README.md                    ← 本文档
+├── .gitignore                   ← 仓库根目录统一忽略规则（.env / node_modules / 上传文件 / 日志等）
+├── db-backup.sql                ← 本机数据库备份（运行时数据，已被 .gitignore 忽略，仅本机参考）
 ├── backend/                     ← 后端（Node.js + Express + MySQL）
 │   ├── package.json
 │   ├── .env.example             ← 环境变量模板（复制为 .env）
