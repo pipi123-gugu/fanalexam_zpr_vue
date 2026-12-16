@@ -1,7 +1,7 @@
 # Prompt工坊（提示词素材库）
 
 > 面向人工智能应用专业学生的提示词素材共享管理平台
-> 技术栈：**Vue3 + Node.js(Express) + MySQL**
+> 技术栈：**Vue3 + Node.js(Express) + Supabase（PostgreSQL + Edge Functions + Storage）**
 > 课程作业 · 轻量化实现 · 核心功能纯本地实现；AI 优化为可选功能（需自行配置 API Key）
 
 ---
@@ -32,11 +32,14 @@
 | 前端 | 原生 CSS3 | 无 UI 组件库，样式全部手写 |
 | 后端 | Node.js 18+ | 运行环境 |
 | 后端 | Express 4 | HTTP 服务与中间件 |
-| 后端 | mysql2/promise | 连接池 + 预编译语句（防注入） |
+| 后端 | pg（node-postgres） | 连接池 + 参数化查询（防注入） |
 | 后端 | bcryptjs | 密码单向哈希存储 |
 | 后端 | jsonwebtoken | JWT 登录令牌 |
-| 后端 | multer | 截图文件上传 |
-| 数据库 | MySQL 5.7 / 8.0 | 六张表，utf8mb4 |
+| 后端 | 自写 multipart 解析 | 图片上传（不依赖 multer，兼容 Edge 运行时） |
+| 后端 | Supabase Edge Functions | 线上运行环境（Deno，托管 Express 应用） |
+| 数据库 | Supabase Postgres（PostgreSQL 15） | 六张表，远程托管，本地/线上共用 |
+| 存储 | Supabase Storage | 线上图片/头像对象存储（公共桶 `prompt-images`） |
+| 部署 | GitHub Pages + Supabase | 前端静态托管 + 后端/数据库/存储一体 |
 | 大模型 | OpenAI Chat Completions 兼容接口 | 仅用于可选的「AI 优化」功能，DeepSeek / 通义 / 智谱等均可 |
 
 ---
@@ -157,24 +160,29 @@ PromptWorkshop/
 ├── README.md                    ← 本文档
 ├── .gitignore                   ← 仓库根目录统一忽略规则（.env / node_modules / 上传文件 / 日志等）
 ├── db-backup.sql                ← 本机数据库备份（运行时数据，已被 .gitignore 忽略，仅本机参考）
-├── backend/                     ← 后端（Node.js + Express + MySQL）
+├── backend/                     ← 后端（Node.js + Express + PostgreSQL/Supabase）
 │   ├── package.json
-│   ├── .env.example             ← 环境变量模板（复制为 .env）
+│   ├── .env.example             ← 环境变量模板（复制为 .env，填 DATABASE_URL）
 │   ├── .gitignore
-│   ├── ecosystem.config.js      ← pm2 启动配置
+│   ├── ecosystem.config.js      ← pm2 启动配置（可选，自建服务器时用）
 │   ├── scripts/
-│   │   ├── init-db.js           ← 一键建库建表（可选写入基础演示数据）
-│   │   ├── seed-rich.js         ← 灌入 105 条提示词 + 12 用户 + 社交数据
+│   │   ├── init-db.js           ← 在 Supabase Postgres 上建表（PG 方言，可重复执行）
+│   │   ├── seed-rich.js         ← 灌入 105 条提示词 + 12 用户 + 社交/私信数据
+│   │   ├── build-edge.js        ← esbuild 把 Express 后端打包成 Edge Function 单文件
 │   │   └── seed-data/           ← 提示词素材（5 个分类文件 + 用户表）
-│   ├── uploads/                 ← 用户上传的截图（运行时生成，不入库）
+│   ├── supabase/
+│   │   ├── config.toml          ← Edge Function 配置（functions.api / verify_jwt=false）
+│   │   ├── edge-src/index.ts    ← Edge Function 入口源码（Express 挂载到 http.createServer）
+│   │   └── functions/api/index.ts ← 打包产物（单文件，部署用，不要手改）
+│   ├── uploads/                 ← 本地开发上传的图片（线上图片存 Supabase Storage）
 │   └── src/
-│       ├── server.js            ← 启动入口：配置校验 → 数据库自检 → 监听 → 优雅停机
+│       ├── server.js            ← 本地启动入口：配置校验 → 数据库自检 → 监听 → 优雅停机
 │       ├── app.js               ← Express 装配：安全头/CORS/静态资源/路由/错误处理
 │       ├── config/
-│       │   ├── index.js         ← 环境变量集中读取与校验
-│       │   └── db.js            ← MySQL 连接池（重点注释文件）
+│       │   ├── index.js         ← 环境变量集中读取与校验（含 Storage 配置）
+│       │   └── db.js            ← pg 连接池 + 兼容查询垫片（重点注释文件）
 │       ├── db/
-│       │   └── schema.sql       ← 建表 SQL
+│       │   └── schema.sql       ← PostgreSQL 建表 SQL（Supabase 上直接执行）
 │       ├── routes/
 │       │   └── index.js         ← 路由总表
 │       ├── controllers/         ← 控制器：取参数 → 调服务 → 返回响应
@@ -185,7 +193,7 @@ PromptWorkshop/
 │       │   ├── userController.js       ← 个人主页 / 关注 / 用户搜索 / 编辑资料
 │       │   ├── messageController.js    ← 私信
 │       │   ├── aiController.js         ← AI 优化提示词（可选）
-│       │   └── uploadController.js
+│       │   └── uploadController.js     ← 上传：本地落盘或 Supabase Storage
 │       ├── services/            ← 服务层：业务规则、权限判定、字段校验
 │       │   ├── authService.js
 │       │   ├── promptService.js
@@ -193,18 +201,19 @@ PromptWorkshop/
 │       │   ├── userService.js          ← 主页统计聚合、收藏可见性、关注切换、用户搜索、资料编辑
 │       │   ├── messageService.js       ← 会话列表、聊天记录、发送、未读数
 │       │   ├── commentService.js
+│       │   ├── storageService.js       ← Supabase Storage 上传图片（REST，无 SDK 依赖）
 │       │   └── aiService.js            ← 调大模型优化正文、变量占位符保真、代码围栏处理
 │       ├── repositories/        ← 仓储层：只写 SQL，不碰 req/res
 │       │   ├── userRepo.js
 │       │   ├── promptRepo.js    ← 权限过滤 SQL 在这里
 │       │   ├── collectionRepo.js
 │       │   ├── followRepo.js           ← 关注关系
-│       │   ├── messageRepo.js          ← 会话聚合（IF(sender=我, receiver, sender)）
+│       │   ├── messageRepo.js          ← 会话聚合（CASE WHEN sender=我 THEN receiver ELSE sender）
 │       │   └── commentRepo.js
 │       ├── middleware/
 │       │   ├── auth.js          ← requireAuth / optionalAuth
-│       │   ├── upload.js        ← multer 图片上传（类型/大小/文件名安全）
-│       │   └── errorHandler.js  ← 全局错误处理 + 404
+│       │   ├── upload.js        ← 自写 multipart 解析（类型/大小/字段名校验，不依赖 multer）
+│       │   └── errorHandler.js  ← 全局错误处理 + 404（兼容 PostgreSQL SQLSTATE 错误码）
 │       └── utils/
 │           ├── errors.js        ← 类型化错误体系
 │           ├── response.js      ← 统一响应格式
@@ -255,7 +264,9 @@ PromptWorkshop/
 
 ## 五、数据库设计
 
-数据库名：`prompt_workshop`，字符集 `utf8mb4`。
+数据库：Supabase 托管的 PostgreSQL（早期版本为 MySQL，现已整体迁移；本地开发与线上共用同一个云端库）。
+
+> 下表展示逻辑结构；实际 DDL 见 `backend/src/db/schema.sql`（PostgreSQL 版：主键用 `GENERATED ALWAYS AS IDENTITY`，布尔语义用 `SMALLINT` 0/1，时间用 `TIMESTAMP` 默认 `Asia/Shanghai` 时区，表名 `"user"` / `comment` 在 SQL 中按需加双引号）。
 
 ### 5.1 表结构
 
@@ -304,103 +315,22 @@ PromptWorkshop/
 | | — | KEY(sender_id, receiver_id, create_time) | 拉两人聊天记录走这个索引 |
 | | — | KEY(receiver_id, is_read) | 顶栏未读红点走这个索引 |
 
-### 5.2 建表 SQL（完整版）
+### 5.2 建表 SQL（PostgreSQL 版）
 
-完整文件见 `backend/src/db/schema.sql`，核心内容：
+完整文件见 `backend/src/db/schema.sql`（MySQL 版已废弃）。要点：
 
-```sql
-CREATE DATABASE IF NOT EXISTS `prompt_workshop`
-  DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-USE `prompt_workshop`;
+- 六张表：`"user"`（双引号是因为 user 是 PostgreSQL 保留字）、`prompt`、`collection`、`comment`、`follow`、`message`；
+- 主键：`INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY`；
+- 外键全部 `ON DELETE CASCADE`，删除提示词/用户时关联数据自动清理；
+- 唯一约束：`collection(user_id, prompt_id)`、`follow(follower_id, following_id)`；
+- 索引：留言查询 `comment(prompt_id, create_time)`、私信 `message(sender_id, receiver_id, create_time)` 与 `message(receiver_id, is_read)` 等；
+- 初始化：在 `backend` 目录执行 `npm run init-db:seed`（可重复执行，表已存在时自动跳过/升级），或把 `schema.sql` 贴到 Supabase SQL Editor 执行。
 
--- 用户表
-CREATE TABLE IF NOT EXISTS `user` (
-  `id`          INT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '用户主键',
-  `username`    VARCHAR(50)  NOT NULL                COMMENT '登录用户名（唯一）',
-  `nickname`    VARCHAR(30)      NULL               COMMENT '显示姓名，空时页面回退显示 username',
-  `avatar_url`  VARCHAR(500)     NULL               COMMENT '头像地址（相对或绝对 URL）',
-  `password`    VARCHAR(255) NOT NULL                COMMENT 'bcrypt 密码哈希',
-  `create_time` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '注册时间',
-  PRIMARY KEY (`id`),
-  UNIQUE KEY `uk_username` (`username`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
-
--- 提示词表
-CREATE TABLE IF NOT EXISTS `prompt` (
-  `id`          INT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '提示词主键',
-  `user_id`     INT UNSIGNED NOT NULL                COMMENT '发布者 ID',
-  `title`       VARCHAR(200) NOT NULL                COMMENT '标题',
-  `category`    VARCHAR(50)  NOT NULL                COMMENT '分类',
-  `content`     TEXT         NOT NULL                COMMENT '正文，可含 {{变量名}}',
-  `note`        VARCHAR(1000)     NULL               COMMENT '备注',
-  `image_url`   VARCHAR(500)      NULL               COMMENT '截图地址',
-  `platform`    VARCHAR(30)  NOT NULL DEFAULT '通用大模型' COMMENT '适配平台',
-  `is_public`   TINYINT(1)   NOT NULL DEFAULT 1      COMMENT '1=公开 0=私有',
-  `create_time` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '发布时间',
-  PRIMARY KEY (`id`),
-  KEY `idx_prompt_create_time` (`create_time`),
-  KEY `idx_prompt_user` (`user_id`),
-  KEY `idx_prompt_platform` (`platform`),
-  CONSTRAINT `fk_prompt_user` FOREIGN KEY (`user_id`) REFERENCES `user` (`id`) ON DELETE CASCADE
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
-
--- 收藏表
-CREATE TABLE IF NOT EXISTS `collection` (
-  `id`          INT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '收藏主键',
-  `user_id`     INT UNSIGNED NOT NULL                COMMENT '收藏人 ID',
-  `prompt_id`   INT UNSIGNED NOT NULL                COMMENT '提示词 ID',
-  `create_time` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '收藏时间',
-  PRIMARY KEY (`id`),
-  UNIQUE KEY `uk_user_prompt` (`user_id`, `prompt_id`),
-  KEY `idx_collection_prompt` (`prompt_id`),
-  CONSTRAINT `fk_collection_user`   FOREIGN KEY (`user_id`)   REFERENCES `user` (`id`)   ON DELETE CASCADE,
-  CONSTRAINT `fk_collection_prompt` FOREIGN KEY (`prompt_id`) REFERENCES `prompt` (`id`) ON DELETE CASCADE
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
-
--- 评论表（支持回复）
-CREATE TABLE IF NOT EXISTS `comment` (
-  `id`          INT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '评论主键',
-  `user_id`     INT UNSIGNED NOT NULL                COMMENT '评论人 ID',
-  `prompt_id`   INT UNSIGNED NOT NULL                COMMENT '所属提示词 ID',
-  `parent_id`   INT UNSIGNED     NULL                COMMENT '回复的评论 id；NULL=直接评论',
-  `is_read`     TINYINT(1)   NOT NULL DEFAULT 0      COMMENT '0=未读 1=已读（作者查看留言后置为已读）',
-  `content`     VARCHAR(1000) NOT NULL               COMMENT '评论内容',
-  `create_time` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '评论时间',
-  PRIMARY KEY (`id`),
-  KEY `idx_comment_prompt_time` (`prompt_id`, `create_time`),
-  KEY `idx_comment_parent` (`parent_id`),
-  CONSTRAINT `fk_comment_user`   FOREIGN KEY (`user_id`)   REFERENCES `user` (`id`) ON DELETE CASCADE,
-  CONSTRAINT `fk_comment_prompt` FOREIGN KEY (`prompt_id`) REFERENCES `prompt` (`id`) ON DELETE CASCADE,
-  CONSTRAINT `fk_comment_parent` FOREIGN KEY (`parent_id`) REFERENCES `comment` (`id`) ON DELETE CASCADE
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
-
--- 关注表（个人主页「我关注的人」）
-CREATE TABLE IF NOT EXISTS `follow` (
-  `id`           INT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '关注记录主键',
-  `follower_id`  INT UNSIGNED NOT NULL                COMMENT '关注者（谁点的关注）',
-  `following_id` INT UNSIGNED NOT NULL                COMMENT '被关注者（被关注的人）',
-  `create_time`  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '关注时间',
-  PRIMARY KEY (`id`),
-  UNIQUE KEY `uk_follow` (`follower_id`, `following_id`),
-  KEY `idx_follow_following` (`following_id`),
-  CONSTRAINT `fk_follow_follower`  FOREIGN KEY (`follower_id`)  REFERENCES `user` (`id`) ON DELETE CASCADE,
-  CONSTRAINT `fk_follow_following` FOREIGN KEY (`following_id`) REFERENCES `user` (`id`) ON DELETE CASCADE
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '关注表（关注关系）';
-
--- 私信表（一对一聊天）
-CREATE TABLE IF NOT EXISTS `message` (
-  `id`          INT UNSIGNED  NOT NULL AUTO_INCREMENT COMMENT '消息主键',
-  `sender_id`   INT UNSIGNED  NOT NULL                COMMENT '发件人 ID',
-  `receiver_id` INT UNSIGNED  NOT NULL                COMMENT '收件人 ID',
-  `content`     VARCHAR(1000) NOT NULL                COMMENT '消息内容',
-  `is_read`     TINYINT(1)    NOT NULL DEFAULT 0      COMMENT '0=未读 1=已读',
-  `create_time` DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '发送时间',
-  PRIMARY KEY (`id`),
-  KEY `idx_msg_pair` (`sender_id`, `receiver_id`, `create_time`),
-  KEY `idx_msg_inbox` (`receiver_id`, `is_read`),
-  CONSTRAINT `fk_msg_sender`   FOREIGN KEY (`sender_id`)   REFERENCES `user` (`id`) ON DELETE CASCADE,
-  CONSTRAINT `fk_msg_receiver` FOREIGN KEY (`receiver_id`) REFERENCES `user` (`id`) ON DELETE CASCADE
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '私信表';
+```bash
+# 在 backend 目录执行（读取 .env 里的 DATABASE_URL 直连 Supabase）
+npm run init-db        # 只建表/升级结构
+npm run init-db:seed   # 建表 + 最小演示数据
+npm run seed:rich      # 可选：丰富演示数据（12 用户、105 提示词、社交与私信）
 ```
 
 ### 5.3 表间关系
@@ -482,68 +412,65 @@ user 1 ──< message  >── 1 user       （自关联：sender 发给 receiv
 
 ## 七、本地启动流程
 
+> 数据库已托管在 Supabase（PostgreSQL），本机**不需要安装 MySQL**。后端通过 `backend/.env` 的
+> `DATABASE_URL` 直连云端数据库；前端本地跑 1967，后端本地跑 1968，上传图片本地落盘到 `backend/uploads`。
+
 ### 7.1 前置准备
 
 | 软件 | 版本要求 | 检查命令 |
 | --- | --- | --- |
 | Node.js | ≥ 18（推荐 20/22） | `node -v` |
 | npm | ≥ 9 | `npm -v` |
-| MySQL | 5.7 / 8.0 | `mysql --version` |
+| Supabase 项目 | 免费版即可 | 控制台 Connect → Connection string 可复制连接串 |
 
-> Windows 用户可用 phpStudy、XAMPP 或 MySQL 官方安装包；只要本机 3306 端口能连上即可。
-
-### 7.2 第一步：启动 MySQL 并确认能连上
-
-> 只要本机 3306 端口能连上 MySQL 即可，装 MySQL 服务、phpStudy、XAMPP 或免安装版都行。
-> 换电脑或全新环境按下面的通用步骤自行安装、启动即可，账号密码以自己机器实际设置为准，`backend/.env` 里对应改好。
-
-```bash
-# 确认 3306 端口已在监听（Windows Git Bash 下）
-netstat -ano | grep 3306
-```
-
-### 7.3 第二步：配置并启动后端
+### 7.2 第一步：配置数据库连接
 
 ```bash
 cd backend
-
-# 1) 复制环境变量模板
 cp .env.example .env
-
-# 2) 编辑 .env，至少确认这几项：
-#    DB_USER=root
-#    DB_PASSWORD=你的MySQL密码
-#    JWT_SECRET 建议改成随机字符串
-#    如需「AI 优化」功能，再填 AI_API_KEY（见下方说明）；不填不影响其它功能
-
-# 3) 安装依赖
-npm install
-
-# 4) 建库建表 + 灌入演示数据（推荐用 seed:rich，数据更像真实在用的社区）
-npm run seed:rich        # 12 个用户、105 条提示词、关注/收藏/评论、8 段私信
-# 或者只要最小数据集（2 个账号 + 4 条提示词）
-# npm run init-db:seed
-
-# 已经建过库、只是更新了代码：跑一次这条即可升级表结构
-# npm run init-db      # 会检测并自动补 comment.parent_id（评论回复）、comment.is_read（留言未读红点）、user.nickname / avatar_url（资料编辑）
-
-# 5) 启动服务（开发模式，改代码自动重启）
-npm run dev
-
-# 或者普通启动
-npm start
 ```
 
-启动成功的标志（控制台输出 JSON 日志）：
+编辑 `backend/.env`，至少确认：
+
+```ini
+DATABASE_URL=postgresql://postgres.你的ref:密码@aws-0-区域.pooler.supabase.com:5432/postgres
+JWT_SECRET=用 openssl rand -hex 32 生成的随机字符串
+NODE_ENV=development
+```
+
+- Supabase 控制台 → 顶部 **Connect** → **Connection string** → 选 **Session pooler**（IPv4 可用）→ 复制 URI，把 `[YOUR-PASSWORD]` 换成建项目时的数据库密码
+- 本地开发用 5432 会话池；部署到 Edge Functions 时改用 6543 事务池（见第十节）
+- `NODE_ENV=development` 时 JWT_SECRET 才允许用示例值；线上 `production` 必须改成随机密钥
+
+### 7.3 第二步：建表并写入演示数据
+
+```bash
+cd backend
+npm install
+npm run init-db:seed   # 在 Supabase 上建 6 张表 + 最小演示数据（已建过表会自动跳过/升级）
+npm run seed:rich      # 可选：12 个用户、105 条提示词、关注/收藏/评论/私信
+```
+
+表结构定义在 `backend/src/db/schema.sql`（PostgreSQL 语法），也可直接粘贴到 Supabase 控制台 SQL Editor 执行。
+
+### 7.4 第三步：启动后端
+
+```bash
+cd backend
+npm run dev     # 开发模式，改代码自动重启
+# 或 npm start
+```
+
+启动成功输出 JSON 日志：
 
 ```json
-{"level":"info","message":"数据库连接成功","database":"prompt_workshop"}
+{"level":"info","message":"数据库连接成功"}
 {"level":"info","message":"服务已启动","api":"http://localhost:1968/api"}
 ```
 
-如果数据库连不上，进程会**直接退出**并打印排查清单，不会“假启动”。
+如果 DATABASE_URL 缺失或连不上，进程会**直接退出**并打印排查清单，不会“假启动”。
 
-### 7.3.1 可选：开启 AI 优化提示词
+### 7.5 可选：开启 AI 优化提示词
 
 「AI 优化」功能默认关闭，不配置也能正常使用其它所有功能。要开启，在 `backend/.env` 追加：
 
@@ -558,7 +485,7 @@ AI_TIMEOUT_MS=45000              # 单次请求超时（毫秒）
 - 填好后**重启后端**生效；点击发布页的「AI 优化」按钮即可测试
 - 密钥只存在本机 `.env`（已被 `.gitignore` 忽略），不会下发到前端、不写进代码
 
-### 7.4 第三步：启动前端
+### 7.6 第四步：启动前端
 
 ```bash
 npm install
@@ -567,10 +494,10 @@ npm run dev
 
 终端会提示 `Local: http://localhost:1967/`。
 
-### 7.5 一次性命令汇总
+### 7.7 一次性命令汇总
 
 ```bash
-# 终端 1
+# 终端 1（后端）
 cd backend && npm install && npm run init-db:seed && npm run dev
 
 # 终端 2（仓库根目录，前端代码就在一级目录）
@@ -578,6 +505,7 @@ npm install && npm run dev
 ```
 
 ---
+
 
 ## 八、访问方式
 
@@ -729,7 +657,7 @@ GROUP BY peer_id
 `UPDATE message SET is_read = 1 WHERE sender_id = 对方 AND receiver_id = 我 AND is_read = 0`，
 所以顶栏红点会随「是否打开过会话」变化，与微信一致。
 
-**为什么用轮询而不是 WebSocket**：技术栈固定为 Vue3 + Node.js + MySQL，不额外引入
+**为什么用轮询而不是 WebSocket**：不额外引入 WebSocket 依赖，保持技术栈简洁（轮询即可满足红点与私信需求）
 `socket.io` 之类的依赖；顶栏 20 秒、聊天页 8 秒拉一次，课程演示足够，代码量与排错成本都低。
 两级轮询互斥：进入私信页时暂停顶栏那份，离开时恢复，避免同一时刻打两个未读接口。
 
@@ -741,262 +669,114 @@ GROUP BY peer_id
 
 ---
 
-## 十、阿里云服务器部署（Nginx + pm2）
+## 十、线上部署（GitHub Pages + Supabase Edge Functions + Storage）
 
-以阿里云 ECS（Ubuntu 22.04 / CentOS 7+）为例，假设已备案域名 `your-domain.com`。
+线上已全部免费托管：**前端 GitHub Pages + 后端 Supabase Edge Functions + 数据库 Supabase Postgres + 图片 Supabase Storage**，无需自建服务器。
 
-### 10.1 安全组
+### 10.1 线上架构
 
-登录阿里云控制台 → ECS → 安全组，入方向放行：
+| 部分 | 托管位置 | 地址 |
+| --- | --- | --- |
+| 前端页面 | GitHub Pages（`gh-pages` 分支） | https://pipi123-gugu.github.io/fanalexam_zpr_vue/ |
+| 后端接口 | Supabase Edge Function `api` | https://nsobvdcbksqxfmgolzjq.supabase.co/functions/v1/api |
+| 数据库 | Supabase Postgres | 6 张表 + 演示数据（12 用户 / 105 提示词） |
+| 图片上传 | Supabase Storage 公共桶 `prompt-images` | `https://nsobvdcbksqxfmgolzjq.supabase.co/storage/v1/object/public/prompt-images/...` |
+| 大模型 | DeepSeek API | 由 Edge Function 调用（Key 存在 Supabase Secrets） |
 
-| 端口 | 用途 |
+- 前端构建时注入 `VITE_API_BASE_URL` 指向 Edge Function 地址；后端 `CORS_ORIGIN` 放行 GitHub Pages 源
+- Edge 运行时没有持久磁盘：配置了 `STORAGE_BUCKET` 后，上传接口自动改为写入 Supabase Storage 并返回 https 公网地址
+- Edge Function 通过 `supabase/config.toml` 配置 `verify_jwt = false`（登录态由后端自己的 JWT 中间件校验）
+
+### 10.2 Edge Function 环境变量（Secrets）
+
+| 变量 | 说明 / 值 |
 | --- | --- |
-| 22 | SSH |
-| 80 | HTTP |
-| 443 | HTTPS |
+| `DATABASE_URL` | Supabase 连接串，端口用 **6543**（Transaction pooler，Serverless 推荐） |
+| `DB_CONNECTION_LIMIT` | 连接池上限，线上建议 `5` |
+| `NODE_ENV` | `production`（此时 JWT_SECRET 不能是示例值） |
+| `JWT_SECRET` | 随机 64 位 hex（`openssl rand -hex 32`） |
+| `JWT_EXPIRES_IN` | 令牌有效期，如 `2h` |
+| `CORS_ORIGIN` | `https://pipi123-gugu.github.io`（多个用逗号分隔） |
+| `AI_API_KEY` / `AI_BASE_URL` / `AI_MODEL` / `AI_TIMEOUT_MS` | AI 优化配置 |
+| `STORAGE_BUCKET` | `prompt-images` |
+| `STORAGE_SUPABASE_URL` | `https://nsobvdcbksqxfmgolzjq.supabase.co` |
+| `STORAGE_SERVICE_KEY` | Supabase service_role key（**保密**，仅用于服务端上传） |
 
-> **不要**对公网开放 1968 和 3306，后端只监听本机供 Nginx 反代。
+> 注意：Supabase 保留 `SUPABASE_` 开头的变量名，CLI 不允许自定义设置，所以项目用 `STORAGE_SUPABASE_URL` / `STORAGE_SERVICE_KEY` 这两个名字（`config/index.js` 里同时兼容平台自动注入的 `SUPABASE_URL`）。
 
-### 10.2 安装运行环境
-
-```bash
-# Ubuntu
-sudo apt update
-sudo apt install -y nginx mysql-server git
-curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
-sudo apt install -y nodejs
-sudo npm install -g pm2
-
-# CentOS
-sudo yum install -y nginx mysql-server git
-curl -fsSL https://rpm.nodesource.com/setup_20.x | sudo bash -
-sudo yum install -y nodejs
-sudo npm install -g pm2
-```
-
-### 10.3 初始化 MySQL
+写入 Secrets（本地准备一个 env 文件，一行一个 KEY=VALUE）：
 
 ```bash
-sudo systemctl enable --now mysql
-sudo mysql_secure_installation      # 设置 root 密码，按提示操作
-
-# 建议单独建业务账号，不要用 root 跑线上
-sudo mysql -u root -p
+npx supabase secrets set --env-file ./secrets.env --project-ref <项目ref> --yes
 ```
 
-```sql
-CREATE DATABASE IF NOT EXISTS prompt_workshop
-  DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-CREATE USER 'prompt_user'@'localhost' IDENTIFIED BY '换成你的强密码';
-GRANT ALL PRIVILEGES ON prompt_workshop.* TO 'prompt_user'@'localhost';
-FLUSH PRIVILEGES;
-EXIT;
-```
+也可以直接在 Supabase 控制台 → Edge Functions → `api` → Secrets 里手动添加。
 
-### 10.4 上传代码
+### 10.3 部署 / 更新后端（Edge Function）
 
 ```bash
-sudo mkdir -p /var/www/prompt-workshop
-sudo chown -R $USER:$USER /var/www/prompt-workshop
-
-# 方式一：git clone（推荐，便于后续 git pull 更新）
-git clone <你的仓库地址> /var/www/prompt-workshop
-
-# 方式二：本地 scp 上传
-# scp -r ./前端期末 root@服务器IP:/var/www/prompt-workshop
+cd backend
+npm run build:edge     # esbuild 打包：edge-src/index.ts + src/ + 依赖 → supabase/functions/api/index.ts（约 1.7MB）
+npx supabase login --token sbp_xxx   # 令牌在 https://supabase.com/dashboard/account/tokens 生成
+npm run deploy:edge    # 等价 npx supabase functions deploy api --yes（读取 supabase/config.toml）
 ```
 
-### 10.5 部署后端
+为什么必须先 `build:edge`：Supabase CLI 只会上传静态 `import` 引用的文件，而本后端是 CommonJS（`require`）结构，直接部署会漏掉 `src/routes` 等模块导致 `WORKER_ERROR`。因此用 esbuild 打成自包含单文件再上传。
+
+打包时的关键适配（`scripts/build-edge.js` 的 banner）：
+- 用 `createRequire` 造出 `require` / `__filename` / `__dirname`，兼容原来 CommonJS 代码
+- Edge 运行时没有全局 `Buffer` / `process` / `global`，banner 里从 `node:buffer`、`node:process` 注入，否则 pg 驱动启动即报 `Buffer is not defined`
+- 上传接口改用自写 multipart 解析（`src/middleware/upload.js`），因为 multer/busboy 在 Edge 运行时处理 multipart 会令 worker 崩溃（503 空响应）
+
+部署后验证：
 
 ```bash
-cd /var/www/prompt-workshop/backend
-cp .env.example .env
-vim .env
+curl -s "https://nsobvdcbksqxfmgolzjq.supabase.co/functions/v1/api/prompts?page=1&pageSize=1"
+# 期望：{"success":true,"data":{"list":[...],"total":100}}
 ```
 
-`.env` 生产配置要点：
+### 10.4 创建 Storage 桶
 
-```ini
-PORT=1968
-NODE_ENV=production
+Supabase 控制台 → Storage → **New bucket** → 名称 `prompt-images` → 勾选 **Public**（可选限制 5MB、类型 png/jpeg/webp/gif）。后端用 service_role key 调 Storage REST API 上传，返回永久公开 URL。
 
-DB_HOST=127.0.0.1
-DB_PORT=3306
-DB_USER=prompt_user
-DB_PASSWORD=换成你的强密码
-DB_NAME=prompt_workshop
-DB_CONNECTION_LIMIT=10
-
-# 必须替换！生成命令：openssl rand -hex 32
-JWT_SECRET=把这里换成随机长字符串
-JWT_EXPIRES_IN=2h
-
-# 前端域名（生产禁止用 *）
-CORS_ORIGIN=https://your-domain.com
-
-UPLOAD_DIR=uploads
-MAX_UPLOAD_SIZE_MB=5
-# 让数据库里存绝对地址，Nginx 也可直接读目录
-PUBLIC_BASE_URL=https://your-domain.com
-
-# 可选：AI 优化提示词（不填则功能关闭，其它功能照常）
-AI_API_KEY=你的密钥
-AI_BASE_URL=https://api.deepseek.com/v1
-AI_MODEL=deepseek-chat
-AI_TIMEOUT_MS=45000
-```
+### 10.5 构建并发布前端（GitHub Pages）
 
 ```bash
-npm install --omit=dev          # 只装生产依赖
-npm run init-db                 # 建库建表（不需要演示数据就别加 :seed）
+# 在仓库根目录执行；base 必须是 Pages 子路径，API 指向 Edge Function
+MSYS_NO_PATHCONV=1 PAGES_BASE=/fanalexam_zpr_vue/ \
+VITE_API_BASE_URL=https://nsobvdcbksqxfmgolzjq.supabase.co/functions/v1/api \
+npm run build
 
-# 用 pm2 启动
-pm2 start ecosystem.config.js
-pm2 save
-pm2 startup                     # 按提示执行输出的那行命令，实现开机自启
-
-pm2 status                      # 应显示 online
-pm2 logs prompt-workshop-api    # 查看日志
-curl http://127.0.0.1:1968/ready # 返回 {"success":true,...} 说明就绪
+# 用临时克隆把 dist 推到 gh-pages 孤儿分支（不动 master 工作区）
+git clone https://github.com/pipi123-gugu/fanalexam_zpr_vue.git /tmp/fw-clone
+cd /tmp/fw-clone && git checkout --orphan gh-pages && git rm -rf .
+cp -r <项目目录>/dist/. . && git add -A && git commit -m "Pages 构建"
+git push -f origin gh-pages
 ```
 
-> 注意：`NODE_ENV=production` 时如果 `JWT_SECRET` 还是示例值，服务会**拒绝启动**，这是故意的安全兜底。
+GitHub 仓库 Settings → Pages：Source 选 **Deploy from a branch**，分支 **gh-pages**，目录 **/ (root)**。
 
-### 10.6 部署前端
+> Git Bash 下改环境变量值以 `/` 开头时必须加 `MSYS_NO_PATHCONV=1`，否则路径会被改写成 Windows 路径导致资源 404。
 
-```bash
-cd /var/www/prompt-workshop
-cp .env.example .env     # 保持 VITE_API_BASE_URL=/api 即可，由 Nginx 反代
-npm install
-npm run build            # 产出 dist/
-```
+### 10.6 本地开发与线上对照
 
-### 10.7 配置 Nginx
+| 项目 | 本地开发 | 线上（Pages + Supabase） |
+| --- | --- | --- |
+| 前端 API 基址 | `/api`（Vite 代理 → 127.0.0.1:1968） | `https://nsobvdcbksqxfmgolzjq.supabase.co/functions/v1/api` |
+| 数据库连接 | 同一个 Supabase Postgres（DATABASE_URL 5432 会话池） | Edge Function 用 6543 事务池 |
+| 图片访问 | 本地 `backend/uploads`，相对路径 `/uploads/xxx.png` | Supabase Storage 公网 https 地址 |
+| CORS 源 | `http://localhost:1967` | `https://pipi123-gugu.github.io` |
+| 启动方式 | 本机 node（计划任务/终端） | Supabase 托管（按需冷启动） |
 
-```bash
-sudo vim /etc/nginx/conf.d/prompt-workshop.conf
-```
+### 10.7 免费额度与注意事项
 
-```nginx
-server {
-    listen 80;
-    server_name your-domain.com;
-
-    # 前端构建产物
-    root /var/www/prompt-workshop/dist;
-    index index.html;
-
-    client_max_body_size 10m;
-
-    # 前端 history 路由：刷新 /prompts/12 不能 404
-    location / {
-        try_files $uri $uri/ /index.html;
-    }
-
-    # 后端接口反代（proxy_pass 不带路径，保留原始 /api 前缀）
-    location /api/ {
-        proxy_pass http://127.0.0.1:1968;
-        proxy_http_version 1.1;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_read_timeout 30s;
-    }
-
-    # 上传的截图
-    location /uploads/ {
-        proxy_pass http://127.0.0.1:1968;
-        expires 7d;
-        add_header Cache-Control "public, max-age=604800";
-    }
-
-    # 静态资源长缓存（文件名带 hash，内容变化会自动换名）
-    location ~* \.(js|css|woff2?|png|jpe?g|gif|webp|svg)$ {
-        expires 7d;
-        add_header Cache-Control "public, max-age=604800";
-        try_files $uri =404;
-    }
-}
-```
-
-```bash
-sudo nginx -t            # 语法检查
-sudo systemctl reload nginx
-```
-
-### 10.8 配置 HTTPS（可选但推荐）
-
-```bash
-sudo apt install -y certbot python3-certbot-nginx   # Ubuntu
-sudo certbot --nginx -d your-domain.com
-```
-
-证书自动续期由 certbot 的 systemd timer 负责，可用 `sudo certbot renew --dry-run` 验证。
-
-> 注意：启用 HTTPS 后，记得把后端 `.env` 里的 `CORS_ORIGIN` 和 `PUBLIC_BASE_URL` 改成 `https://` 开头，然后 `pm2 restart prompt-workshop-api`。
-
-### 10.9 日常运维命令
-
-```bash
-pm2 reload prompt-workshop-api    # 改后端代码后平滑重载
-pm2 logs prompt-workshop-api --lines 100
-pm2 monit                         # 实时看 CPU / 内存
-
-# 更新代码
-cd /var/www/prompt-workshop && git pull
-cd backend && npm install --omit=dev && pm2 reload prompt-workshop-api
-cd .. && npm install && npm run build
-```
-
-### 10.10 上线检查清单
-
-- [ ] `pm2 status` 显示 online，且 `pm2 logs` 无报错
-- [ ] `curl http://127.0.0.1:1968/ready` 返回 ready
-- [ ] 域名能打开首页，刷新详情页不 404
-- [ ] 注册 → 发布 → 列表 → 详情 → 收藏 → 评论全通
-- [ ] 换账号登录，看不到别人的私有提示词
-- [ ] 上传一张截图，图片能正常显示
-- [ ] 编辑自己的提示词（含私有草稿）并删除，他人账号无法改删
-- [ ] 编辑个人资料（姓名 + 头像）后刷新仍在，且登录用户名未变
-- [ ] 如开启 AI 优化：点一次「AI 优化」能返回对比结果；未配置 Key 时只提示不报错
-- [ ] `.env` 未提交到仓库（`git status` 看不到 .env）
-- [ ] `JWT_SECRET` 已替换为随机值
-
-### 10.11 前端单独部署到 GitHub Pages（可选）
-
-前端源码直接在仓库一级目录（无 `frontend/` 子目录），可以单独把前端发到
-GitHub Pages，后端仍部署在 ECS：
-
-```bash
-# 1. 构建 Pages 版本（base 必须带仓库子路径，否则 JS/CSS 404）
-PAGES_BASE=/fanalexam_zpr_vue/ npm run build
-
-# 2. 把构建产物推送到 gh-pages 分支（一次性操作）
-git checkout --orphan gh-pages
-git rm -rf .
-cp -r dist/. .
-git add -A
-git commit -m "GitHub Pages 静态产物"
-git push -u origin gh-pages
-git checkout master
-```
-
-然后在 GitHub 仓库 **Settings → Pages → Build and deployment** 选择
-**Deploy from a branch**，分支选 `gh-pages`、目录选 `/ (root)`，
-稍等一两分钟即可访问 `https://<账号>.github.io/fanalexam_zpr_vue/`。
-
-注意两点：
-
-1. **接口地址**：Pages 是纯静态托管，没有 `/api` 反代。构建时通过
-   `VITE_API_BASE_URL` 指向 ECS 后端，例如：
-   `PAGES_BASE=/fanalexam_zpr_vue/ VITE_API_BASE_URL=http://<ECS公网IP>:1968/api npm run build`
-   同时后端 `.env` 的 `CORS_ORIGIN` 要加上 Pages 域名，否则跨域被拒。
-   不配置时页面能打开，但登录等接口功能不可用。
-2. **每次改了前端代码**，都要重新执行上面 1–2 步（build + 推 `gh-pages`）
-   才会更新线上页面；`master` 分支上的源码改动不会自动发布。
+- **Supabase 免费项目 1 周无访问会被暂停**：数据保留 1 年，控制台点 **Resume** 1~2 分钟恢复；可在 GitHub 仓库加定时 Actions，每天请求一次 `/api/prompts?page=1&pageSize=1` 保活
+- Edge Functions 免费额度：每月 50 万次调用；单次请求 CPU 2 秒 / 内存 256MB（AI 优化是网络等待，不消耗 CPU，不受影响）
+- Storage 免费 1GB；演示图片可在 Storage 面板定期清理
+- 若需换回整机部署（如阿里云 ECS + Nginx + pm2）：后端代码零改动，参考 `backend/ecosystem.config.js`，Nginx 配置 `root` 指向前端 `dist`、`/api` 与 `/uploads` 反代 `127.0.0.1:1968`、SPA 加 `try_files $uri $uri/ /index.html;` 即可；`.env` 同样只填 `DATABASE_URL`
 
 ---
+
 
 ## 十一、测试方法
 
@@ -1006,20 +786,22 @@ git checkout master
 | --- | --- | --- |
 | 后端全部 JS 语法 | `node --check` 逐文件 | 全部通过 |
 | 前端生产构建 | `npm run build` | 成功，无警告 |
-| 服务启动与配置校验 | `node src/server.js` | 无 MySQL 时按设计退出并打印中文排查清单 |
+| 服务启动与配置校验 | `node src/server.js` | 缺 `DATABASE_URL` 时按设计退出并打印中文排查清单 |
 | HTTP 链路（18 项） | 内存替身替换连接池后跑接口 | 18/18 通过：健康检查、列表分页结构、404、401（发布/收藏/评论/上传）、伪造 token、登录失败文案、注册校验、路由顺序、非法 JSON、CORS 白名单与拒绝、安全头、就绪检查 |
-| 真实 MySQL 端到端（22 项） | 本机 MySQL 8.0 + 真实 HTTP 请求 | 22/22 通过：双账号登录、登录态校验、发布、私有详情作者可见/他人 403/游客 403、私有不出现在他人列表、标题与正文搜索、平台筛选、收藏切换幂等、评论发表与读取、截图上传与静态访问、非图片被拒、三处未登录 401 |
-| 私信与留言接口（13 项） | 真实 MySQL + 真实 HTTP 请求 | 13/13 通过：未读统计、会话列表按最后消息排序、聊天记录正序、打开会话后未读清零、发送成功、发给自己 400、空内容 400、非法 peerId 400、未登录 401、我的留言分页、用户搜索、我的收藏分页 |
-| 评论回复接口（9 项） | 真实 MySQL + 真实 HTTP 请求 | 9/9 通过：顶层评论、作者回复（is_author=true）、回复的回复（reply_to_name 正确）、重新拉取后 replies 挂在顶层下、跨提示词 parent_id 400、父评论不存在 404、未登录评论 401、空内容 400、我的留言含自己的回复 |
-| 编辑 / 删除接口（13 项） | 真实 MySQL + 真实 HTTP 请求 | 13/13 通过：发布私有草稿→作者编辑→他人改/删 403→未登录 401→私有转公开游客可见→字段校验→删除成功→详情 404→重复删除 404 |
-| 个人资料编辑接口 | 真实 MySQL + 真实 HTTP 请求 | 姓名 / 头像写入数据库、主页与作者字段回显、空姓名 400、他人资料不可改 |
+| 端到端接口（22 项，早期 MySQL 版本已验证） | 真实数据库 + 真实 HTTP 请求 | 22/22 通过：双账号登录、登录态校验、发布、私有详情作者可见/他人 403/游客 403、私有不出现在他人列表、标题与正文搜索、平台筛选、收藏切换幂等、评论发表与读取、截图上传与静态访问、非图片被拒、三处未登录 401 |
+| 私信与留言接口（13 项） | 真实 Supabase Postgres + 真实 HTTP 请求 | 13/13 通过：未读统计、会话列表按最后消息排序、聊天记录正序、打开会话后未读清零、发送成功、发给自己 400、空内容 400、非法 peerId 400、未登录 401、我的留言分页、用户搜索、我的收藏分页 |
+| 评论回复接口（9 项） | 真实 Supabase Postgres + 真实 HTTP 请求 | 9/9 通过：顶层评论、作者回复（is_author=true）、回复的回复（reply_to_name 正确）、重新拉取后 replies 挂在顶层下、跨提示词 parent_id 400、父评论不存在 404、未登录评论 401、空内容 400、我的留言含自己的回复 |
+| 编辑 / 删除接口（13 项） | 真实 Supabase Postgres + 真实 HTTP 请求 | 13/13 通过：发布私有草稿→作者编辑→他人改/删 403→未登录 401→私有转公开游客可见→字段校验→删除成功→详情 404→重复删除 404 |
+| 个人资料编辑接口 | 真实 Supabase Postgres + 真实 HTTP 请求 | 姓名 / 头像写入数据库、主页与作者字段回显、空姓名 400、他人资料不可改 |
 | AI 优化接口 | 真实 DeepSeek 接口请求 | 配置 Key 后成功返回优化正文、变量占位符保真、未配置 503 / 超时 504 / 上游错误 502 有对应提示 |
-| 留言未读红点（15 项） | 真实 MySQL + 真实 HTTP 请求 | 15/15 通过：未登录 401、别人评论后作者未读 +1、自己评论不计未读、打开「我的留言」后清零、作者查看详情评论后清零、游客看评论不清作者未读、清理后归零 |
-| 留言三类信息流 + 红点（19 项） | 真实 MySQL + 真实 HTTP 请求 | 19/19 通过：发出的评论不计自己未读、别人评论我未读 +1、别人回复我的评论未读 +1、列表含发出（is_sent=true）与收到的回复、打开「我的留言」清零、打开详情页评论区清「收到的回复」未读、作者自评论不计未读、游客看评论不清未读、作者开自己详情清零、清理后归位 |
+| 留言未读红点（15 项） | 真实 Supabase Postgres + 真实 HTTP 请求 | 15/15 通过：未登录 401、别人评论后作者未读 +1、自己评论不计未读、打开「我的留言」后清零、作者查看详情评论后清零、游客看评论不清作者未读、清理后归零 |
+| 留言三类信息流 + 红点（19 项） | 真实 Supabase Postgres + 真实 HTTP 请求 | 19/19 通过：发出的评论不计自己未读、别人评论我未读 +1、别人回复我的评论未读 +1、列表含发出（is_sent=true）与收到的回复、打开「我的留言」清零、打开详情页评论区清「收到的回复」未读、作者自评论不计未读、游客看评论不清未读、作者开自己详情清零、清理后归位 |
 | 老库升级 | `npm run init-db` 检测 information_schema | 自动补 `comment.parent_id` + 索引 + 自关联外键、`comment.is_read`（历史留言置已读）、`user.nickname` / `avatar_url`，历史数据保留 |
 | 页面渲染 | 无头 Chrome 实拍 | 首页、详情、发布、变量弹窗、个人主页、私信聊天、我的收藏/关注/留言布局正常，真实数据渲染正确 |
+| 线上 Edge Function 冒烟（17 项） | 真实请求 `.../functions/v1/api` | 17/17 通过：匿名列表、CORS 放行 Pages、登录、详情、当前用户、评论列表、留言未读/留言流、会话列表、搜索、个人主页、未登录 401、图片上传 Supabase Storage 且公网可访问、AI 优化返回 |
+| 数据库迁移回归 | Supabase Postgres + 真实 HTTP 请求 | 留言未读 15/15、留言三类流 19/19、编辑删除 13/13、全接口冒烟 30/30 通过 |
 
-> 真实数据库联调已于本机完成（MySQL 8.0，库表与演示数据均已创建）。你也可以按 11.2、11.3 重跑一遍复验。
+> 以上联调均已在真实 Supabase Postgres 与线上 Edge Function 上跑通。你也可以按 11.2、11.3 重跑一遍复验。
 
 ### 11.2 环境自检
 
@@ -1221,60 +1003,52 @@ curl "http://localhost:1968/api/users?keyword=lin" -H "Authorization: Bearer $TO
 
 ### 11.5 数据库侧验证
 
+在 Supabase 控制台 → **SQL Editor** 执行（PostgreSQL 语法，表名不需要反引号）：
+
 ```sql
-USE prompt_workshop;
+SELECT 'user' AS t, COUNT(*) FROM "user"
+UNION ALL SELECT 'prompt', COUNT(*) FROM prompt
+UNION ALL SELECT 'collection', COUNT(*) FROM collection
+UNION ALL SELECT 'comment', COUNT(*) FROM comment
+UNION ALL SELECT 'follow', COUNT(*) FROM follow
+UNION ALL SELECT 'message', COUNT(*) FROM message;
 
--- 密码确实是哈希，不是明文
-SELECT id, username, LEFT(password, 12) AS pwd_prefix FROM `user`;
--- 期望：pwd_prefix 形如 $2a$10$xxxx
+-- 公开 / 私有提示词数量
+SELECT is_public, COUNT(*) FROM prompt GROUP BY is_public;
 
--- 收藏没有重复
-SELECT user_id, prompt_id, COUNT(*) c FROM `collection`
-GROUP BY user_id, prompt_id HAVING c > 1;
--- 期望：空结果集
-
--- 私有提示词只有作者能查到（模拟 demo 视角，demo 的 id 是 1）
-SELECT id, title, is_public, user_id FROM `prompt`
-WHERE is_public = 1 OR user_id = 1;
--- 期望：不包含 alice（user_id=2）的 is_public=0 那条
-
--- 私信：未读数与 demo 会话数（demo 的 id 是 1）
-SELECT COUNT(*) AS unread FROM `message` WHERE receiver_id = 1 AND is_read = 0;
--- 期望：2（演示数据里保留了 2 条未读）
-
--- 评论回复：parent_id 只有「NULL（顶层）」或「存在的评论 id」两种
-SELECT c.id, c.parent_id, p.id AS parent_prompt
-FROM `comment` c LEFT JOIN `comment` p ON p.id = c.parent_id
-WHERE c.parent_id IS NOT NULL AND p.id IS NULL;
--- 期望：空结果集（没有孤儿回复）
-
-SELECT IF(sender_id = 1, receiver_id, sender_id) AS peer_id, COUNT(*) AS total
-FROM `message` WHERE sender_id = 1 OR receiver_id = 1
-GROUP BY peer_id;
--- 期望：5 行，对应 5 个聊过的同学
+-- 未读留言数（别人在我提示词下的评论/回复 + 别人回复我的评论）
+SELECT COUNT(*) AS unread
+FROM comment c JOIN prompt p ON p.id = c.prompt_id
+WHERE c.user_id <> p.user_id AND c.is_read = 0;
 ```
 
+`seed:rich` 灌数后的预期量级：user 12 / prompt 105（公开 100）/ collection 约 150 / comment 约 130 / follow 约 47 / message 约 38；未读留言为 0（演示评论默认写入已读）。
+
 ---
+
 
 ## 十二、常见问题排查
 
 | 现象 | 原因 | 解决 |
 | --- | --- | --- |
-| 启动报 `ECONNREFUSED 127.0.0.1:3306` | MySQL 没启动 / 端口不对 | 启动 MySQL 服务；核对 `.env` 的 `DB_PORT` |
-| 启动报 `ER_ACCESS_DENIED_ERROR` | 账号或密码错 | 核对 `DB_USER` / `DB_PASSWORD`；确认该账号有库权限 |
-| 启动报 `ER_BAD_DB_ERROR` | 库没建 | 执行 `npm run init-db` |
-| 前端页面空白，控制台报 502 | 后端没起 | `cd backend && npm run dev` |
-| 浏览器控制台报 CORS 错误 | 前端端口不是 1967 | 把实际地址加进后端 `.env` 的 `CORS_ORIGIN`，重启后端 |
-| 登录后刷新又变未登录 | 令牌过期（默认 2 小时） | 重新登录；或调大 `JWT_EXPIRES_IN` |
-| 上传图片 400 | 文件超过 5MB 或不是图片 | 压缩图片；确认为 png/jpg/webp/gif |
-| 图片显示裂图 | `PUBLIC_BASE_URL` 配错 | 本地留空；线上填 `https://域名`，改完重启后端 |
-| 中文变问号 | 数据库/表字符集不是 utf8mb4 | 用 `schema.sql` 重建，或 `ALTER TABLE ... CONVERT TO CHARACTER SET utf8mb4` |
-| 点「AI 优化」提示尚未配置 | `AI_API_KEY` 留空 | 在 `backend/.env` 填密钥并重启后端（见 7.3.1） |
-| AI 优化报 502 / 504 | 模型地址或模型名不对 / 网络超时 | 核对 `AI_BASE_URL`、`AI_MODEL`，或调大 `AI_TIMEOUT_MS` |
-| 部署后刷新详情页 404 | Nginx 少 `try_files` | 补 `try_files $uri $uri/ /index.html;` |
-| `pm2 status` 一直 restarting | 看 `pm2 logs` | 多数是 `.env` 没配或 `JWT_SECRET` 仍是示例值 |
+| 启动报 `缺少必需的环境变量 DATABASE_URL` | `backend/.env` 没配置 | 复制 `.env.example` 为 `.env`，填入 Supabase 连接串 |
+| 启动报 `password authentication failed` / `Tenant or user not found` | 连接串密码错或项目 ref 不对 | 重新从 Supabase Connect 复制 Session pooler URI，替换 `[YOUR-PASSWORD]` |
+| 连接数据库 ETIMEDOUT / ENOTFOUND | 网络问题或项目被暂停 | 控制台检查项目是否 Active；点 Resume 后重试 |
+| 线上接口返回 `WORKER_ERROR` / 503 | Edge Function 启动崩溃或运行时异常 | 跑 `npm run build:edge && npm run deploy:edge` 重新部署最新构建；核对 Secrets 是否齐全；可先用生成的 `index.ts` 在本地 `node` 试跑排查 |
+| 上传图片本地正常、线上 503 空响应 | 旧版 multer 在 Edge 运行时崩溃 | 已改为自写 multipart 解析；若回退代码记得重新 `build:edge` + 部署 |
+| 线上上传返回 500/503 | Storage Secrets 没配全 | 检查 `STORAGE_BUCKET` / `STORAGE_SUPABASE_URL` / `STORAGE_SERVICE_KEY`，重新 `secrets set` |
+| 线上页面能打开但提示无法连接服务器 | Pages 构建未带 `VITE_API_BASE_URL`，或 Edge 未部署 | 用 `VITE_API_BASE_URL=https://.../functions/v1/api` 重新构建并推 `gh-pages` |
+| 浏览器控制台 CORS 报错 | `CORS_ORIGIN` 未包含 Pages 域名 | 把 `https://pipi123-gugu.github.io` 加进 Secrets 的 `CORS_ORIGIN` |
+| Pages 打开 404 或 JS/CSS 404 | Pages 未启用 gh-pages，或构建 base 不对 | Settings→Pages 选 gh-pages / root；构建时 `PAGES_BASE=/fanalexam_zpr_vue/` |
+| 登录后刷新又变未登录 | 令牌过期（默认 2h）或换了 JWT_SECRET | 重新登录；本地与 Supabase Secrets 的 `JWT_SECRET` 保持一致 |
+| 点「AI 优化」提示尚未配置 | `AI_API_KEY` 留空 | 本地 `.env` 与 Supabase Secrets 都填 Key（见 7.5） |
+| AI 优化报 502 / 504 | 模型地址/模型名不对或超时 | 核对 `AI_BASE_URL`、`AI_MODEL`，或调大 `AI_TIMEOUT_MS` |
+| 上传图片 400 | 超过 5MB 或不是图片 | 压缩到 5MB 内，仅支持 png/jpg/webp/gif |
+| 演示前首次打开很慢/失败 | Supabase 空闲项目冷启动或周闲置暂停 | 提前打开预热；控制台 Resume 后等 1~2 分钟 |
+| 前端页面白屏，控制台报 502/Network Error | 本地后端没起 | `cd backend && npm run dev` |
+| 中文显示问号 | 数据库编码不是 UTF-8 | Supabase Postgres 默认 UTF-8；本地文件确保 UTF-8 |
 
----
+
 
 ## 十三、设计说明（答辩用）
 
@@ -1288,17 +1062,17 @@ GROUP BY peer_id;
 
 ### 13.2 数据库连接为什么用连接池
 
-每次请求新建连接要做 TCP 握手和认证，并发一高就会打满 MySQL 的 `max_connections`。连接池预先维护若干连接循环复用，用完归还，兼顾速度和稳定。详见 `backend/src/config/db.js` 头部注释。
+每次请求新建连接要做 TCP 握手和认证，并发一高会拖慢响应。后端用 `pg` 的 `Pool` 维护少量连接循环复用（`DB_CONNECTION_LIMIT`，线上设 5）。Supabase 通过 Supavisor 连接池对外：本地/常驻进程用 Session pooler（5432），Edge Functions 这类 Serverless 环境用 Transaction pooler（6543）。详见 `backend/src/config/db.js` 头部注释。
 
 ### 13.3 SQL 注入怎么防
 
 所有带用户输入的 SQL 都用占位符：
 
 ```js
-pool.execute('SELECT * FROM `user` WHERE username = ?', [username]);
+const { rows } = await pool.query('SELECT * FROM "user" WHERE username = $1', [username]);
 ```
 
-参数由驱动单独传输，不会被当作 SQL 语法解析。**绝不**用模板字符串把变量拼进 SQL。`LIKE` 查询额外转义 `%` `_`，避免用户输入通配符改变匹配范围。
+参数由驱动单独传输（PostgreSQL 占位符为 `$1`、`$2`），不会被当作 SQL 语法解析。**绝不**用模板字符串把变量拼进 SQL。模糊查询用 `ILIKE` 并额外转义 `%` `_`，避免用户输入通配符改变匹配范围。
 
 ### 13.4 密码怎么存
 
@@ -1317,7 +1091,7 @@ pool.execute('SELECT * FROM `user` WHERE username = ?', [username]);
 
 ### 13.7 日志怎么设计
 
-每行一条 JSON，带 `requestId`、`level`、`message` 和上下文。前端报错时把响应头 `X-Request-Id` 截图给后端，就能在 `pm2 logs` 里精确定位到那一次请求。
+每行一条 JSON，带 `requestId`、`level`、`message` 和上下文。前端报错时把响应头 `X-Request-Id` 截图给后端，本地在启动终端/日志文件里、线上在 Supabase 控制台 Edge Functions → api → Logs 里，都能精确定位到那一次请求。
 
 ---
 
@@ -1327,11 +1101,12 @@ pool.execute('SELECT * FROM `user` WHERE username = ?', [username]);
 | --- | --- |
 | 后端完整源码 | `backend/` |
 | 前端完整源码 | 仓库一级目录（`src/` 等，本仓库主体） |
-| 建表 SQL | `backend/src/db/schema.sql` |
-| 一键建库脚本（含演示数据） | `backend/scripts/init-db.js` |
+| 建表 SQL（PostgreSQL 版） | `backend/src/db/schema.sql` |
+| 一键建表/升级脚本（含最小演示数据） | `backend/scripts/init-db.js` |
 | 丰富演示数据脚本（100 条提示词 + 社交 + 私信） | `backend/scripts/seed-rich.js`、`backend/scripts/seed-data/` |
+| Edge Function 入口与打包脚本 | `backend/supabase/edge-src/index.ts`、`backend/scripts/build-edge.js`、`backend/supabase/functions/api/index.ts`（打包产物） |
 | 环境变量模板 | `backend/.env.example`、`.env.example`（仓库根目录，前端） |
-| pm2 配置 | `backend/ecosystem.config.js` |
+| pm2 配置（自建服务器备用） | `backend/ecosystem.config.js` |
 | 项目文档（本文） | `README.md` |
 
 ### 启动命令速查
@@ -1339,9 +1114,9 @@ pool.execute('SELECT * FROM `user` WHERE username = ?', [username]);
 ```bash
 # 后端
 cd backend
-cp .env.example .env      # 首次，改好数据库账号密码
+cp .env.example .env      # 首次：填 DATABASE_URL（Supabase 连接串）与随机 JWT_SECRET
 npm install
-npm run init-db:seed
+npm run init-db:seed      # 建表 + 最小演示数据；可选 npm run seed:rich 灌丰富数据
 npm run dev               # → http://localhost:1968
 
 # 前端（仓库根目录）
