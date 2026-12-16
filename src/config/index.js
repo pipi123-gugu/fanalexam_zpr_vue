@@ -96,11 +96,37 @@ const corsOrigins = optional('CORS_ORIGIN', 'http://localhost:1967')
 const upload = {
   // 上传目录：默认 backend/uploads，自动转成绝对路径
   dir: path.resolve(__dirname, '../../', optional('UPLOAD_DIR', 'uploads')),
-  // multer 的 limits 单位是字节
+  // 单张图片大小上限（字节）
   maxSizeBytes: optionalInt('MAX_UPLOAD_SIZE_MB', 5) * 1024 * 1024,
   // 图片 URL 前缀：联调时留空，前端通过 Vite 代理 /uploads 访问
   publicBaseUrl: optional('PUBLIC_BASE_URL', '').replace(/\/$/, ''),
 };
+
+// ---------------- 对象存储（Supabase Storage） ----------------
+// 本地开发走磁盘（backend/uploads）；部署到 Supabase Edge Functions 时，
+// 运行时没有可写磁盘，上传图片改存 Supabase Storage 公共桶，数据库里存公网 https 地址。
+// 三个条件都具备才启用对象存储：桶名 + Supabase URL + service role key
+const storage = (() => {
+  const bucket = optional('STORAGE_BUCKET', '');
+  // Supabase CLI 不允许在 Secrets 里设置 SUPABASE_ 开头的变量名（保留给平台自动注入），
+  // 所以优先读自定义的 STORAGE_SUPABASE_URL / STORAGE_SERVICE_KEY，同时兼容自动注入的写法
+  const supabaseUrl = optional('STORAGE_SUPABASE_URL', optional('SUPABASE_URL', '')).replace(/\/$/, '');
+  let serviceKey = optional('STORAGE_SERVICE_KEY', '') || optional('SUPABASE_SERVICE_ROLE_KEY', '');
+  if (!serviceKey) {
+    try {
+      const secretKeys = JSON.parse(optional('SUPABASE_SECRET_KEYS', '{}'));
+      serviceKey = secretKeys.default || '';
+    } catch (error) {
+      serviceKey = '';
+    }
+  }
+  return {
+    bucket,
+    supabaseUrl,
+    serviceKey,
+    enabled: Boolean(bucket && supabaseUrl && serviceKey),
+  };
+})();
 
 // ---------------- 大模型 API（AI 优化提示词） ----------------
 // 兼容 OpenAI Chat Completions 协议的服务均可（DeepSeek / 通义千问 / 智谱 / OpenAI 等）
@@ -120,5 +146,6 @@ module.exports = {
   jwt,
   corsOrigins,
   upload,
+  storage,
   ai,
 };

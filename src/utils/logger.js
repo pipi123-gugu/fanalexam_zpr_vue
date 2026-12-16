@@ -23,11 +23,15 @@ function write(level, message, context) {
   };
 
   const line = JSON.stringify(record);
-  // error / warn 走 stderr，方便 pm2 分开收集
-  if (level === 'error' || level === 'warn') {
-    process.stderr.write(`${line}\n`);
+  // error / warn 走 stderr，方便 pm2 分开收集；没有 stdout/stderr 的运行时（如边缘函数）退回 console
+  const isErr = level === 'error' || level === 'warn';
+  const stream = isErr ? process.stderr : process.stdout;
+  if (stream && typeof stream.write === 'function') {
+    stream.write(`${line}\n`);
+  } else if (isErr) {
+    console.error(line);
   } else {
-    process.stdout.write(`${line}\n`);
+    console.log(line);
   }
 }
 

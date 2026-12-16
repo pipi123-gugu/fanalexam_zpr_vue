@@ -1,0 +1,6 @@
+# Supabase CLI 配置（仅用于部署 api 这个 Edge Function）
+project_id = "prompt-workshop"
+
+[functions.api]
+# 网关不校验 Supabase 自己签发的 JWT：本项目用的是自己的登录令牌，由 Express 中间件校验
+verify_jwt = false
