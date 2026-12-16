@@ -16,6 +16,13 @@ import { fileURLToPath, URL } from 'node:url';
 export default defineConfig({
   plugins: [vue()],
 
+  // 资源基路径：
+  //   本地开发 / Nginx 整机部署 → '/'（默认）
+  //   GitHub Pages（https://<账号>.github.io/<仓库名>/）→ 必须带仓库子路径，
+  //   否则页面能打开但 JS/CSS 全 404。构建 Pages 版本时用环境变量指定：
+  //     PAGES_BASE=/fanalexam_zpr_vue/ npm run build
+  base: process.env.PAGES_BASE || '/',
+
   resolve: {
     alias: {
       // 用 @ 指向 src，避免出现 ../../../ 这种深层相对路径
