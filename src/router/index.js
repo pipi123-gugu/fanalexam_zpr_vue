@@ -97,7 +97,10 @@ const routes = [
 ];
 
 const router = createRouter({
-  history: createWebHistory(),
+  // 必须把 Vite 的 base 交给 history，否则部署到 GitHub Pages 子路径
+  // （/fanalexam_zpr_vue/）时，路由会把仓库名当成页面路径，直接掉进 404 兜底页。
+  // 本地 base 是 '/'，线上由 PAGES_BASE 注入成 '/fanalexam_zpr_vue/'。
+  history: createWebHistory(import.meta.env.BASE_URL),
   routes,
   // 切换页面回到顶部，详情页跳详情页时不会停在上一页的滚动位置
   scrollBehavior(to, from, savedPosition) {

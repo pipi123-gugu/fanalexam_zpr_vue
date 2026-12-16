@@ -9,12 +9,67 @@
  *   这样开发和生产（Nginx 反代）用的是同一套相对路径，部署时前端代码不用改。
  */
 
+import fs from 'node:fs';
+import path from 'node:path';
 import { defineConfig } from 'vite';
 import vue from '@vitejs/plugin-vue';
 import { fileURLToPath, URL } from 'node:url';
 
+/**
+ * GitHub Pages SPA 回退插件（仅线上子路径构建时生效）
+ * ------------------------------------------------------------
+ * GitHub Pages 是纯静态托管，刷新或直接打开深链接（如 /fanalexam_zpr_vue/prompts/12）
+ * 服务器找不到对应文件，会返回 404.html。这里在构建时：
+ *   1. 在 index.html 头部注入「恢复路径」脚本：从 sessionStorage 取回深链接路径，
+ *      用 history.replaceState 还原，Vue Router 初始化时就能匹配到正确页面；
+ *   2. 复制一份 index.html 作为 404.html，并注入「转存路径 + 跳回首页」脚本，
+ *      由 404.html 把原始路径记进 sessionStorage 后重定向回 base。
+ * 本地开发（base 为 '/'）不启用，不影响 vite dev。
+ */
+function githubPagesSpaFallback() {
+  let base = '/';
+  let outDir = 'dist';
+  let restoreScript = '';
+  const keyOf = (b) => `__pw_spa_redirect__:${b}`;
+
+  return {
+    name: 'pw-github-pages-spa-fallback',
+    apply: 'build',
+    configResolved(config) {
+      const b = config.base || '/';
+      base = b.endsWith('/') ? b : `${b}/`;
+      outDir = config.build.outDir;
+    },
+    transformIndexHtml: {
+      order: 'pre',
+      handler(html) {
+        if (base === '/') return html;
+        const key = JSON.stringify(keyOf(base));
+        const baseStr = JSON.stringify(base);
+        const script = `<script id="pw-spa-restore">(function(){try{var k=${key};var p=sessionStorage.getItem(k);if(!p)return;sessionStorage.removeItem(k);if(p.indexOf(${baseStr})===0){p=p.slice(${baseStr}.length);}while(p.charAt(0)==='/'){p=p.slice(1);}history.replaceState(null,'',${baseStr}+p);}catch(e){}})();</script>`;
+        restoreScript = script;
+        return html.replace('<head>', `<head>\n    ${script}`);
+      },
+    },
+    closeBundle() {
+      if (base === '/') return;
+      const indexPath = path.resolve(outDir, 'index.html');
+      if (!fs.existsSync(indexPath)) return;
+      const html = fs.readFileSync(indexPath, 'utf8');
+      // 404.html 只保留「存路径 + 跳回 base」脚本，去掉恢复脚本，
+      // 避免恢复脚本在同一次加载里把地址又改掉、与重定向抢跑
+      const cleanHtml = restoreScript ? html.replace(restoreScript, '') : html;
+      const key = JSON.stringify(keyOf(base));
+      const baseStr = JSON.stringify(base);
+      const redirectScript = `<script>(function(){try{sessionStorage.setItem(${key},location.pathname+location.search+location.hash);}catch(e){}location.replace(${baseStr});})();</script>`;
+      const notFound = cleanHtml.replace('<head>', `<head>\n    ${redirectScript}`);
+      fs.writeFileSync(path.resolve(outDir, '404.html'), notFound);
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [vue()],
+  plugins: [vue(), githubPagesSpaFallback()],
 
   // 资源基路径：
   //   本地开发 / Nginx 整机部署 → '/'（默认）
