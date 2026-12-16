@@ -70,7 +70,7 @@
 - 支持「一键复制替换完成后的提示词」，未填完时提示还剩几个
 - **全程本地字符串处理，不调用任何 AI 接口**
 
-组件位置：`frontend/src/components/VariablePreview.vue`（独立组件，发布页和详情页复用）
+组件位置：`src/components/VariablePreview.vue`（独立组件，发布页和详情页复用）
 
 **② 适配平台标记筛选（纯标签）**
 
@@ -212,44 +212,43 @@ PromptWorkshop/
 │           ├── jwt.js
 │           ├── logger.js        ← 结构化 JSON 日志
 │           └── asyncHandler.js
-└── frontend/                    ← 前端（Vue3 + Vite）
-    ├── package.json
-    ├── vite.config.js           ← 开发代理 /api、/uploads → 1968
-    ├── index.html
-    ├── .env.example
-    └── src/
-        ├── main.js
-        ├── App.vue
-        ├── router/index.js      ← 路由 + 登录守卫
-        ├── api/
-        │   ├── client.js        ← axios 实例：令牌注入、401 处理、错误翻译
-        │   └── index.js         ← 所有接口的语义化封装
-        ├── stores/
-        │   ├── auth.js          ← 登录态（reactive + sessionStorage）
-        │   ├── message.js       ← 未读私信 / 留言红点（轮询）
-        │   └── toast.js         ← 全局提示条
-        ├── styles/main.css      ← 设计系统：变量、按钮、表单、卡片、动画
-        ├── utils/format.js
-        ├── components/
-        │   ├── AppHeader.vue    ← 顶栏导航（个人功能页入口 + 私信 / 留言红点 + 用户头像）
-        │   ├── AuthShell.vue
-        │   ├── PromptCard.vue
-        │   ├── PaginationBar.vue
-        │   ├── ToastHost.vue
-        │   ├── ConfirmDialog.vue     ← 通用确认弹窗（删除提示词用）
-        │   └── VariablePreview.vue   ← 差异化功能 1（重点）
-        └── views/
-            ├── HomeView.vue          ← 列表 + 搜索 + 平台筛选 + 分页
-            ├── LoginView.vue
-            ├── RegisterView.vue
-            ├── PromptCreateView.vue  ← 发布 / 编辑表单 + 截图上传 + AI 优化（按路由 id 区分）
-            ├── PromptDetailView.vue  ← 详情 + 收藏 + 评论 + 作者编辑/删除入口
-            ├── ProfileView.vue       ← 个人主页：发布 / 收藏 / 关注
-            ├── MyCollectionsView.vue ← 我的收藏（顶栏入口）
-            ├── MyFollowingView.vue   ← 我的关注（可直接私信）
-            ├── MyCommentsView.vue    ← 我的留言（收到 + 发出 + 收到的回复）
-            ├── MessagesView.vue      ← 私信（微信风格两栏聊天）
-            └── NotFoundView.vue
+├── package.json                 ← 前端（Vue3 + Vite），代码直接在仓库一级目录
+├── vite.config.js               ← 开发代理 /api、/uploads → 1968；PAGES_BASE 可配 GitHub Pages 资源基路径
+├── index.html
+├── .env.example
+└── src/
+    ├── main.js
+    ├── App.vue
+    ├── router/index.js      ← 路由 + 登录守卫
+    ├── api/
+    │   ├── client.js        ← axios 实例：令牌注入、401 处理、错误翻译
+    │   └── index.js         ← 所有接口的语义化封装
+    ├── stores/
+    │   ├── auth.js          ← 登录态（reactive + sessionStorage）
+    │   ├── message.js       ← 未读私信 / 留言红点（轮询）
+    │   └── toast.js         ← 全局提示条
+    ├── styles/main.css      ← 设计系统：变量、按钮、表单、卡片、动画
+    ├── utils/format.js
+    ├── components/
+    │   ├── AppHeader.vue    ← 顶栏导航（个人功能页入口 + 私信 / 留言红点 + 用户头像）
+    │   ├── AuthShell.vue
+    │   ├── PromptCard.vue
+    │   ├── PaginationBar.vue
+    │   ├── ToastHost.vue
+    │   ├── ConfirmDialog.vue     ← 通用确认弹窗（删除提示词用）
+    │   └── VariablePreview.vue   ← 差异化功能 1（重点）
+    └── views/
+        ├── HomeView.vue          ← 列表 + 搜索 + 平台筛选 + 分页
+        ├── LoginView.vue
+        ├── RegisterView.vue
+        ├── PromptCreateView.vue  ← 发布 / 编辑表单 + 截图上传 + AI 优化（按路由 id 区分）
+        ├── PromptDetailView.vue  ← 详情 + 收藏 + 评论 + 作者编辑/删除入口
+        ├── ProfileView.vue       ← 个人主页：发布 / 收藏 / 关注
+        ├── MyCollectionsView.vue ← 我的收藏（顶栏入口）
+        ├── MyFollowingView.vue   ← 我的关注（可直接私信）
+        ├── MyCommentsView.vue    ← 我的留言（收到 + 发出 + 收到的回复）
+        ├── MessagesView.vue      ← 私信（微信风格两栏聊天）
+        └── NotFoundView.vue
 ```
 
 ---
@@ -562,7 +561,6 @@ AI_TIMEOUT_MS=45000              # 单次请求超时（毫秒）
 ### 7.4 第三步：启动前端
 
 ```bash
-cd frontend
 npm install
 npm run dev
 ```
@@ -575,8 +573,8 @@ npm run dev
 # 终端 1
 cd backend && npm install && npm run init-db:seed && npm run dev
 
-# 终端 2
-cd frontend && npm install && npm run dev
+# 终端 2（仓库根目录，前端代码就在一级目录）
+npm install && npm run dev
 ```
 
 ---
@@ -867,7 +865,7 @@ curl http://127.0.0.1:1968/ready # 返回 {"success":true,...} 说明就绪
 ### 10.6 部署前端
 
 ```bash
-cd /var/www/prompt-workshop/frontend
+cd /var/www/prompt-workshop
 cp .env.example .env     # 保持 VITE_API_BASE_URL=/api 即可，由 Nginx 反代
 npm install
 npm run build            # 产出 dist/
@@ -885,7 +883,7 @@ server {
     server_name your-domain.com;
 
     # 前端构建产物
-    root /var/www/prompt-workshop/frontend/dist;
+    root /var/www/prompt-workshop/dist;
     index index.html;
 
     client_max_body_size 10m;
@@ -948,7 +946,7 @@ pm2 monit                         # 实时看 CPU / 内存
 # 更新代码
 cd /var/www/prompt-workshop && git pull
 cd backend && npm install --omit=dev && pm2 reload prompt-workshop-api
-cd ../frontend && npm install && npm run build
+cd .. && npm install && npm run build
 ```
 
 ### 10.10 上线检查清单
@@ -964,6 +962,39 @@ cd ../frontend && npm install && npm run build
 - [ ] 如开启 AI 优化：点一次「AI 优化」能返回对比结果；未配置 Key 时只提示不报错
 - [ ] `.env` 未提交到仓库（`git status` 看不到 .env）
 - [ ] `JWT_SECRET` 已替换为随机值
+
+### 10.11 前端单独部署到 GitHub Pages（可选）
+
+前端源码直接在仓库一级目录（无 `frontend/` 子目录），可以单独把前端发到
+GitHub Pages，后端仍部署在 ECS：
+
+```bash
+# 1. 构建 Pages 版本（base 必须带仓库子路径，否则 JS/CSS 404）
+PAGES_BASE=/fanalexam_zpr_vue/ npm run build
+
+# 2. 把构建产物推送到 gh-pages 分支（一次性操作）
+git checkout --orphan gh-pages
+git rm -rf .
+cp -r dist/. .
+git add -A
+git commit -m "GitHub Pages 静态产物"
+git push -u origin gh-pages
+git checkout master
+```
+
+然后在 GitHub 仓库 **Settings → Pages → Build and deployment** 选择
+**Deploy from a branch**，分支选 `gh-pages`、目录选 `/ (root)`，
+稍等一两分钟即可访问 `https://<账号>.github.io/fanalexam_zpr_vue/`。
+
+注意两点：
+
+1. **接口地址**：Pages 是纯静态托管，没有 `/api` 反代。构建时通过
+   `VITE_API_BASE_URL` 指向 ECS 后端，例如：
+   `PAGES_BASE=/fanalexam_zpr_vue/ VITE_API_BASE_URL=http://<ECS公网IP>:1968/api npm run build`
+   同时后端 `.env` 的 `CORS_ORIGIN` 要加上 Pages 域名，否则跨域被拒。
+   不配置时页面能打开，但登录等接口功能不可用。
+2. **每次改了前端代码**，都要重新执行上面 1–2 步（build + 推 `gh-pages`）
+   才会更新线上页面；`master` 分支上的源码改动不会自动发布。
 
 ---
 
@@ -1295,11 +1326,11 @@ pool.execute('SELECT * FROM `user` WHERE username = ?', [username]);
 | 内容 | 位置 |
 | --- | --- |
 | 后端完整源码 | `backend/` |
-| 前端完整源码 | `frontend/` |
+| 前端完整源码 | 仓库一级目录（`src/` 等，本仓库主体） |
 | 建表 SQL | `backend/src/db/schema.sql` |
 | 一键建库脚本（含演示数据） | `backend/scripts/init-db.js` |
 | 丰富演示数据脚本（100 条提示词 + 社交 + 私信） | `backend/scripts/seed-rich.js`、`backend/scripts/seed-data/` |
-| 环境变量模板 | `backend/.env.example`、`frontend/.env.example` |
+| 环境变量模板 | `backend/.env.example`、`.env.example`（仓库根目录，前端） |
 | pm2 配置 | `backend/ecosystem.config.js` |
 | 项目文档（本文） | `README.md` |
 
@@ -1313,8 +1344,7 @@ npm install
 npm run init-db:seed
 npm run dev               # → http://localhost:1968
 
-# 前端
-cd frontend
+# 前端（仓库根目录）
 npm install
 npm run dev               # → http://localhost:1967
 ```
