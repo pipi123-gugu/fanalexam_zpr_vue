@@ -12,8 +12,11 @@
  *
  * 私信红点读 messageStore.unread，留言红点读 messageStore.commentUnread；
  * 登录后由 App.vue 统一轮询刷新，打开对应页面后后端标记已读、红点消失。
+ *
+ * 移动端适配（≤860px）：主导航与用户区收进「汉堡菜单」抽屉，
+ * 点击右上角 ☰ 展开/收起；路由跳转后自动收起，避免窄屏横向溢出。
  */
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 import { authStore } from '@/stores/auth';
 import { messageStore } from '@/stores/message';
@@ -29,7 +32,19 @@ const avatarText = computed(() => (authStore.nickname.value || '?').charAt(0).to
 const badgeText = computed(() => (messageStore.unread.value > 99 ? '99+' : messageStore.unread.value));
 const commentBadgeText = computed(() => (messageStore.commentUnread.value > 99 ? '99+' : messageStore.commentUnread.value));
 
+// 移动端抽屉开关
+const menuOpen = ref(false);
+
+// 路由变化（点任何菜单项后）自动收起抽屉
+watch(
+  () => route.fullPath,
+  () => {
+    menuOpen.value = false;
+  }
+);
+
 function handleLogout() {
+  menuOpen.value = false;
   authStore.clearAuth();
   messageStore.reset();
   toast.success('已退出登录');
@@ -49,7 +64,7 @@ function handleLogout() {
         </span>
       </router-link>
 
-      <!-- 主导航 -->
+      <!-- 主导航（桌面端） -->
       <nav class="nav">
         <router-link to="/" class="nav-link" :class="{ active: route.name === 'home' }">
           提示词广场
@@ -89,7 +104,7 @@ function handleLogout() {
         </template>
       </nav>
 
-      <!-- 用户区 -->
+      <!-- 用户区（桌面端） -->
       <div class="user-area">
         <template v-if="authStore.isLoggedIn.value">
           <!-- 全站唯一的发布入口 -->
@@ -114,7 +129,82 @@ function handleLogout() {
           <router-link to="/register" class="btn btn-primary btn-sm">注册</router-link>
         </template>
       </div>
+
+      <!-- 移动端汉堡按钮 + 红点摘要 -->
+      <button
+        class="mobile-toggle"
+        type="button"
+        aria-label="打开菜单"
+        :aria-expanded="menuOpen"
+        @click="menuOpen = !menuOpen"
+      >
+        <span class="bars" :class="{ open: menuOpen }" aria-hidden="true">
+          <i></i><i></i><i></i>
+        </span>
+        <span v-if="messageStore.unread.value + messageStore.commentUnread.value > 0" class="toggle-dot"></span>
+      </button>
     </div>
+
+    <!-- 移动端抽屉菜单 -->
+    <transition name="drawer">
+      <div v-if="menuOpen" class="mobile-drawer" @click.self="menuOpen = false">
+        <nav class="drawer-panel">
+          <router-link to="/" class="drawer-link" :class="{ active: route.name === 'home' }">
+            提示词广场
+          </router-link>
+
+          <template v-if="authStore.isLoggedIn.value">
+            <router-link to="/create" class="drawer-link drawer-link--cta">＋ 发布提示词</router-link>
+            <router-link
+              to="/me/following"
+              class="drawer-link"
+              :class="{ active: route.name === 'my-following' }"
+            >
+              我的关注
+            </router-link>
+            <router-link
+              to="/me/collections"
+              class="drawer-link"
+              :class="{ active: route.name === 'my-collections' }"
+            >
+              我的收藏
+            </router-link>
+            <router-link
+              to="/me/comments"
+              class="drawer-link"
+              :class="{ active: route.name === 'my-comments' }"
+            >
+              我的留言
+              <span v-if="messageStore.commentUnread.value > 0" class="nav-badge">{{ commentBadgeText }}</span>
+            </router-link>
+            <router-link
+              to="/messages"
+              class="drawer-link"
+              :class="{ active: route.name === 'messages' }"
+            >
+              私信
+              <span v-if="messageStore.unread.value > 0" class="nav-badge">{{ badgeText }}</span>
+            </router-link>
+            <router-link
+              :to="{ name: 'profile', params: { id: authStore.state.user.id } }"
+              class="drawer-link"
+            >
+              <span class="avatar avatar--drawer">
+                <img v-if="authStore.avatarUrl.value" class="avatar-img" :src="authStore.avatarUrl.value" :alt="authStore.nickname.value" />
+                <template v-else>{{ avatarText }}</template>
+              </span>
+              {{ authStore.nickname.value }} 的个人主页
+            </router-link>
+            <button class="drawer-link drawer-link--danger" type="button" @click="handleLogout">退出登录</button>
+          </template>
+
+          <template v-else>
+            <router-link to="/login" class="drawer-link">登录</router-link>
+            <router-link to="/register" class="drawer-link drawer-link--cta">注册</router-link>
+          </template>
+        </nav>
+      </div>
+    </transition>
   </header>
 </template>
 
@@ -284,20 +374,163 @@ function handleLogout() {
   white-space: nowrap;
 }
 
-/* 小屏：隐藏次要文字，保证不换行 */
-@media (max-width: 720px) {
-  .brand-text small,
-  .username {
+/* ---------------- 移动端汉堡按钮（桌面端隐藏） ---------------- */
+.mobile-toggle {
+  display: none;
+  position: relative;
+  width: 38px;
+  height: 38px;
+  flex: none;
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-sm);
+  background: var(--c-surface);
+  cursor: pointer;
+  place-items: center;
+}
+
+.bars {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.bars i {
+  width: 18px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--c-text);
+  transition: transform 0.2s ease, opacity 0.2s ease;
+}
+
+/* 展开时三横线变 ✕ */
+.bars.open i:nth-child(1) {
+  transform: translateY(6px) rotate(45deg);
+}
+.bars.open i:nth-child(2) {
+  opacity: 0;
+}
+.bars.open i:nth-child(3) {
+  transform: translateY(-6px) rotate(-45deg);
+}
+
+/* 汉堡按钮上的汇总红点（留言 + 私信有任一未读时显示） */
+.toggle-dot {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--c-danger);
+  box-shadow: 0 0 0 2px var(--c-surface);
+}
+
+/* ---------------- 抽屉菜单 ---------------- */
+.mobile-drawer {
+  position: fixed;
+  inset: var(--header-height) 0 0 0;
+  z-index: 99;
+  background: rgba(15, 23, 42, 0.32);
+}
+
+.drawer-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px;
+  background: var(--c-surface);
+  border-bottom: 1px solid var(--c-border);
+  box-shadow: 0 12px 24px rgba(15, 23, 42, 0.12);
+}
+
+.drawer-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  font-size: 14.5px;
+  color: var(--c-text);
+  transition: background var(--transition);
+}
+
+.drawer-link:hover {
+  background: var(--c-surface-2);
+}
+
+.drawer-link.active {
+  background: var(--c-primary-light);
+  color: var(--c-primary-dark);
+  font-weight: 600;
+}
+
+.drawer-link--cta {
+  color: var(--c-primary-dark);
+  font-weight: 600;
+  background: var(--c-primary-soft);
+}
+
+.drawer-link--danger {
+  color: var(--c-danger);
+  border: none;
+  background: none;
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  font-size: 14.5px;
+}
+
+.avatar--drawer {
+  width: 22px;
+  height: 22px;
+  font-size: 10.5px;
+}
+
+/* 抽屉展开/收起动画 */
+.drawer-enter-active,
+.drawer-leave-active {
+  transition: opacity 0.18s ease;
+}
+.drawer-enter-active .drawer-panel,
+.drawer-leave-active .drawer-panel {
+  transition: transform 0.18s ease;
+}
+.drawer-enter-from,
+.drawer-leave-to {
+  opacity: 0;
+}
+.drawer-enter-from .drawer-panel,
+.drawer-leave-to .drawer-panel {
+  transform: translateY(-8px);
+}
+
+/* ---------------- 响应式断点 ---------------- */
+/* ≤860px：桌面导航整体收起，换汉堡菜单 */
+@media (max-width: 860px) {
+  .nav,
+  .user-area {
     display: none;
   }
 
-  .nav {
-    margin-left: 0;
+  .mobile-toggle {
+    display: grid;
+    margin-left: auto;
   }
 
-  .nav-link {
-    padding: 6px 8px;
-    font-size: 13px;
+  .brand-text small {
+    display: none;
+  }
+}
+
+/* ≤480px：进一步收紧品牌区宽度 */
+@media (max-width: 480px) {
+  .header-inner {
+    gap: 10px;
+  }
+
+  .brand-text strong {
+    font-size: 15px;
   }
 }
 </style>

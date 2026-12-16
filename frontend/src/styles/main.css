@@ -60,6 +60,8 @@ body {
 
 body {
   min-height: 100vh;
+  /* 窄屏保险：个别元素超宽时只裁掉横向溢出，不撑出整页横向滚动条 */
+  overflow-x: hidden;
   font-family: 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, -apple-system,
     'Segoe UI', sans-serif;
   font-size: 15px;
