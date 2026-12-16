@@ -14,6 +14,7 @@ node_modules/
 # 前端构建产物
 dist/
 dist-ssr/
+.vite/
 
 # 用户上传的图片属于运行时数据，不入库
 backend/uploads/*
