@@ -369,9 +369,9 @@ watch(
   transition: all var(--transition);
 }
 
+/* 悬停只保留文字轻微变色，不再叠加胶囊背景，避免和滑动药丸动效互相干扰 */
 .nav-link:hover {
   color: var(--c-primary-dark);
-  background: var(--c-primary-light);
 }
 
 .nav-link.active {
