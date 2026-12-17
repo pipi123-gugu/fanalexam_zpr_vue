@@ -6,6 +6,7 @@
  */
 import { watch, onMounted, onUnmounted } from 'vue';
 import AppHeader from '@/components/AppHeader.vue';
+import ScrollProgress from '@/components/ScrollProgress.vue';
 import ToastHost from '@/components/ToastHost.vue';
 import { authStore } from '@/stores/auth';
 import { messageStore } from '@/stores/message';
@@ -28,6 +29,8 @@ onUnmounted(() => messageStore.reset());
 
 <template>
   <div class="app-shell">
+    <!-- 全局滚动进度条：固定于浏览器最顶部，横向缩放 = 页面滚动占比 -->
+    <ScrollProgress />
     <AppHeader />
 
     <main class="app-main">

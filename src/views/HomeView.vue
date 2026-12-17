@@ -12,7 +12,7 @@
  *   未登录 → 只返回公开提示词
  *   已登录 → 公开的 + 自己的私有提示词（后端 WHERE 条件保证）
  */
-import { ref, reactive, computed, onMounted } from 'vue';
+import { ref, reactive, computed, onMounted, onUnmounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import PromptCard from '@/components/PromptCard.vue';
 import PaginationBar from '@/components/PaginationBar.vue';
@@ -22,6 +22,68 @@ import { toast } from '@/stores/toast';
 
 const route = useRoute();
 const router = useRouter();
+
+/**
+ * 顶部大标题：打字机多词轮播交替（Typewriter Multi-Text Cycle）。
+ * 标题是一句话拆成三个片段，依次轮播：
+ *   第 1 次打字 →「同学！」
+ *   第 2 次打字 →「你想要的提示词」
+ *   第 3 次打字 →「或许在这里！」
+ *   然后回到第 1 个片段，无限循环。
+ * 每次只显示当前正在打的那一个片段（不是拼成整句），右侧带闪烁竖线光标。
+ * 打字机节奏：逐字输入 → 自然停顿 → 快速退格删除 → 切到下一片段。
+ */
+const HERO_WORDS = ['同学！', '你想要的提示词', '或许在这里！'];
+
+const typedText = ref('');
+
+let wordIndex = 0;      // 当前轮到第几个词
+let charIndex = 0;      // 当前已打出 / 保留的字符数
+let deleting = false;   // 是否处于退格阶段
+let heroTimer = null;   // 定时器句柄，卸载时清理
+
+const TYPE_SPEED = 140;      // 打字：每字间隔（ms）
+const DELETE_SPEED = 55;     // 退格：每字间隔（更快，形成「快删」对比）
+const HOLD_FULL = 300;      // 打满后自然停顿
+const HOLD_EMPTY = 350;      // 删空后稍候再打下一个
+
+function heroTick() {
+  const word = HERO_WORDS[wordIndex];
+
+  if (!deleting) {
+    // —— 逐字输入 ——
+    charIndex += 1;
+    typedText.value = word.slice(0, charIndex);
+    if (charIndex >= word.length) {
+      // 打满：自然停顿一下，再进入退格
+      deleting = true;
+      heroTimer = setTimeout(heroTick, HOLD_FULL);
+      return;
+    }
+    heroTimer = setTimeout(heroTick, TYPE_SPEED);
+  } else {
+    // —— 快速退格 ——
+    charIndex -= 1;
+    typedText.value = word.slice(0, charIndex);
+    if (charIndex <= 0) {
+      // 删空：切到下一个词，稍候再继续
+      deleting = false;
+      wordIndex = (wordIndex + 1) % HERO_WORDS.length;
+      heroTimer = setTimeout(heroTick, HOLD_EMPTY);
+      return;
+    }
+    heroTimer = setTimeout(heroTick, DELETE_SPEED);
+  }
+}
+
+onMounted(() => {
+  // 页面出现稍候再开始，观感更从容
+  heroTimer = setTimeout(heroTick, 500);
+});
+
+onUnmounted(() => {
+  if (heroTimer) clearTimeout(heroTimer);
+});
 
 const PAGE_SIZE = 9;
 
@@ -140,7 +202,10 @@ onMounted(async () => {
       <section class="hero">
         <div class="hero-text">
           <span class="hero-kicker">提示词素材库</span>
-          <h1 class="hero-title">同学，你想要的提示词或许在这里</h1>
+          <h1 class="hero-title" :aria-label="HERO_WORDS.join('')">
+            <!-- 打字机轮播：一次只显示一个片段（同学！/ 你想要的提示词 / 或许在这里！），右侧闪烁光标 -->
+            <span class="hero-typed" aria-hidden="true">{{ typedText }}</span><span class="hero-cursor" aria-hidden="true"></span>
+          </h1>
         </div>
         <!-- 发布入口只保留顶栏一个，这里只给未登录用户一个登录引导 -->
         <div class="hero-actions">
@@ -284,6 +349,28 @@ onMounted(async () => {
   line-height: 1.3;
   font-weight: 750;
   letter-spacing: -0.6px;
+}
+
+/* 打字机轮播区：一次只显示一个片段，宽度随片段（同学！/ 你想要的提示词 / 或许在这里！）自然变化 */
+.hero-typed {
+  display: inline-block;
+}
+
+/* 闪烁竖线光标：紧贴轮播词右侧，step-end 硬切换更接近真实打字机 */
+.hero-cursor {
+  display: inline-block;
+  width: 2px;
+  height: 1.05em;
+  margin-left: 3px;
+  vertical-align: -0.14em;
+  background: var(--c-primary);
+  animation: hero-blink 1s step-end infinite;
+}
+
+@keyframes hero-blink {
+  50% {
+    opacity: 0;
+  }
 }
 
 .hero-actions {

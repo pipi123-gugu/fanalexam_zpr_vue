@@ -16,7 +16,7 @@
  * 移动端适配（≤860px）：主导航与用户区收进「汉堡菜单」抽屉，
  * 点击右上角 ☰ 展开/收起；路由跳转后自动收起，避免窄屏横向溢出。
  */
-import { computed, ref, watch } from 'vue';
+import { computed, reactive, ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 import { authStore } from '@/stores/auth';
 import { messageStore } from '@/stores/message';
@@ -50,6 +50,71 @@ function handleLogout() {
   toast.success('已退出登录');
   router.push({ name: 'home' });
 }
+
+// ============ 桌面导航滑动药丸指示器（Sliding Indicator Tabs） ============
+// 导航项数据驱动，便于读取 offsetLeft / offsetWidth 定位药丸。
+// auth：需登录才显示；badge：未读红点类型（comment 留言 / message 私信）
+const NAV_ITEMS = [
+  { name: 'home', to: '/', label: '提示词广场', auth: false, badge: '' },
+  { name: 'my-following', to: '/me/following', label: '我的关注', auth: true, badge: '' },
+  { name: 'my-collections', to: '/me/collections', label: '我的收藏', auth: true, badge: '' },
+  { name: 'my-comments', to: '/me/comments', label: '我的留言', auth: true, badge: 'comment' },
+  { name: 'messages', to: '/messages', label: '私信', auth: true, badge: 'message' },
+];
+
+// 未登录只保留「提示词广场」，登录后展开全部
+const visibleNav = computed(() =>
+  authStore.isLoggedIn.value ? NAV_ITEMS : NAV_ITEMS.filter((i) => !i.auth)
+);
+
+const navEl = ref(null);
+// 药丸状态：x=translateX 位移，w=宽度，visible 显隐，noAnim 首帧禁用过渡（避免从最左端滑入）
+const pill = reactive({ x: 0, w: 0, visible: false, noAnim: true });
+
+/**
+ * 读取当前激活导航项的 offsetLeft / offsetWidth，
+ * 药丸用 transform: translateX(x) + width(w) 配合 spring 弹性曲线平滑滑向目标项。
+ */
+function updatePill() {
+  const idx = visibleNav.value.findIndex((i) => i.name === route.name);
+  if (idx < 0 || !navEl.value) {
+    pill.visible = false;
+    return;
+  }
+  const el = navEl.value.querySelectorAll('.nav-link')[idx];
+  if (!el) {
+    pill.visible = false;
+    return;
+  }
+  pill.x = el.offsetLeft;
+  pill.w = el.offsetWidth;
+  pill.visible = true;
+}
+
+onMounted(() => {
+  nextTick(updatePill);
+  // 首帧定位完成后再开启过渡，避免药丸从最左端滑入
+  requestAnimationFrame(() => {
+    pill.noAnim = false;
+  });
+  window.addEventListener('resize', updatePill);
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', updatePill);
+});
+
+// 路由切换（激活项变化）→ 药丸滑过去
+watch(
+  () => route.name,
+  () => nextTick(updatePill)
+);
+
+// 登录态变化（导航项数量增减）→ 重新定位
+watch(
+  () => authStore.isLoggedIn.value,
+  () => nextTick(updatePill)
+);
 </script>
 
 <template>
@@ -64,44 +129,35 @@ function handleLogout() {
         </span>
       </router-link>
 
-      <!-- 主导航（桌面端） -->
-      <nav class="nav">
-        <router-link to="/" class="nav-link" :class="{ active: route.name === 'home' }">
-          提示词广场
-        </router-link>
+      <!-- 主导航（桌面端）：底部一个滑动药丸高亮当前项 -->
+      <nav class="nav" ref="navEl">
+        <!-- 滑动指示器药丸：绝对定位，transform: translateX + width 平滑滑向激活项 -->
+        <span
+          class="nav-pill"
+          :class="{ 'nav-pill--no-anim': pill.noAnim }"
+          :style="pill.visible
+            ? { width: pill.w + 'px', transform: `translateX(${pill.x}px)` }
+            : { width: '0px', transform: 'translateX(0)' }"
+          aria-hidden="true"
+        ></span>
 
-        <template v-if="authStore.isLoggedIn.value">
-          <router-link
-            to="/me/following"
-            class="nav-link"
-            :class="{ active: route.name === 'my-following' }"
-          >
-            我的关注
-          </router-link>
-          <router-link
-            to="/me/collections"
-            class="nav-link"
-            :class="{ active: route.name === 'my-collections' }"
-          >
-            我的收藏
-          </router-link>
-          <router-link
-            to="/me/comments"
-            class="nav-link nav-link--badge"
-            :class="{ active: route.name === 'my-comments' }"
-          >
-            我的留言
-            <span v-if="messageStore.commentUnread.value > 0" class="nav-badge">{{ commentBadgeText }}</span>
-          </router-link>
-          <router-link
-            to="/messages"
-            class="nav-link nav-link--badge"
-            :class="{ active: route.name === 'messages' }"
-          >
-            私信
-            <span v-if="messageStore.unread.value > 0" class="nav-badge">{{ badgeText }}</span>
-          </router-link>
-        </template>
+        <router-link
+          v-for="item in visibleNav"
+          :key="item.name"
+          :to="item.to"
+          class="nav-link"
+          :class="{ 'nav-link--badge': item.badge, active: route.name === item.name }"
+        >
+          {{ item.label }}
+          <span
+            v-if="item.badge === 'comment' && messageStore.commentUnread.value > 0"
+            class="nav-badge"
+          >{{ commentBadgeText }}</span>
+          <span
+            v-if="item.badge === 'message' && messageStore.unread.value > 0"
+            class="nav-badge"
+          >{{ badgeText }}</span>
+        </router-link>
       </nav>
 
       <!-- 用户区（桌面端） -->
@@ -269,6 +325,7 @@ function handleLogout() {
 
 /* 导航 */
 .nav {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -277,10 +334,35 @@ function handleLogout() {
   margin-left: 4px;
 }
 
+/* 滑动药丸指示器：绝对定位在 .nav 内，z-index 低于文字，
+   transform: translateX + width 配合 spring 弹性曲线（cubic-bezier 带过冲）滑向激活项 */
+.nav-pill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: 100%;
+  width: 0;
+  border-radius: 999px;
+  background: var(--c-primary-light);
+  pointer-events: none;
+  z-index: 0;
+  transform: translateX(0);
+  transition: transform 0.5s cubic-bezier(0.34, 1.56, 0.64, 1),
+    width 0.5s cubic-bezier(0.34, 1.56, 0.64, 1);
+  will-change: transform, width;
+}
+
+/* 首帧定位完成前禁用过渡，避免药丸从最左端滑入 */
+.nav-pill--no-anim {
+  transition: none;
+}
+
 .nav-link {
   position: relative;
+  z-index: 1;
   padding: 6px 10px;
-  border-radius: var(--radius-sm);
+  /* 圆角与滑动药丸 .nav-pill（999px 胶囊）保持一致，悬停高亮不再是突兀的方角矩形 */
+  border-radius: 999px;
   font-size: 13.5px;
   color: var(--c-text-2);
   white-space: nowrap;
@@ -295,7 +377,7 @@ function handleLogout() {
 .nav-link.active {
   color: var(--c-primary-dark);
   font-weight: 600;
-  background: var(--c-primary-light);
+  /* 背景高亮改由滑动药丸 .nav-pill 承担，这里不再单独着色，避免双层背景 */
 }
 
 /* 带未读红点的导航项：文字 + 红点 */
