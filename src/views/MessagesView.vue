@@ -40,6 +40,18 @@ const hasMore = ref(false);
 const draft = ref('');
 const sending = ref(false);
 
+/**
+ * 移动端（≤860px）单栏切换标记：
+ * false → 只显示左侧会话列表；true → 只显示右侧对话。
+ * 桌面端双栏恒显，此标记不起作用（只在媒体查询里生效）。
+ */
+const mobileChatOpen = ref(false);
+
+/** 移动端对话页顶部的「‹ 返回」：回到会话列表（桌面端此按钮隐藏） */
+function backToList() {
+  mobileChatOpen.value = false;
+}
+
 // 选人弹窗
 const picking = ref(false);
 const pickKeyword = ref('');
@@ -165,6 +177,8 @@ async function openConversation(peerId, { updateRoute = true } = {}) {
     activePeer.value = res.data.peer;
     messages.value = res.data.messages;
     hasMore.value = res.data.has_more;
+    // 移动端：会话打开成功后切到全屏对话视图
+    mobileChatOpen.value = true;
 
     // 会话列表里还没有这个人（直接从链接进来 / 刚发起新会话）时补一条
     const existed = conversations.value.find((item) => item.peer_id === id);
@@ -376,7 +390,7 @@ watch(
 <template>
   <div class="page msg-page">
     <div class="container">
-      <div class="chat card">
+      <div class="chat card" :class="{ 'chat--mobile-open': mobileChatOpen }">
         <!-- ---------- 左：会话列表 ---------- -->
         <aside class="chat-side">
           <div class="side-head">
@@ -434,6 +448,7 @@ watch(
         <section class="chat-main">
           <template v-if="activePeer">
             <header class="chat-head">
+              <button class="chat-back" type="button" aria-label="返回会话列表" @click="backToList">‹</button>
               <strong class="chat-peer">{{ activePeer.nickname || activePeer.username }}</strong>
               <router-link
                 :to="{ name: 'profile', params: { id: activePeer.id } }"
@@ -831,6 +846,28 @@ watch(
   font-weight: 650;
 }
 
+/* 移动端返回按钮：桌面恒隐藏（display:none），≤860px 才显示 */
+.chat-back {
+  display: none;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  margin-left: -6px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--c-primary);
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  transition: background var(--transition);
+}
+
+.chat-back:active {
+  background: var(--c-primary-light);
+}
+
 .chat-profile-link {
   font-size: 12px;
   color: var(--c-text-3);
@@ -1092,16 +1129,45 @@ watch(
 }
 
 /* ---------------- 响应式 ---------------- */
+/* ≤860px：列表 ↔ 对话 单栏切换（参考手机版微信），
+   取代旧的「上 240px 列表 + 下聊天」挤压式双栏 */
 @media (max-width: 860px) {
   .chat {
-    grid-template-columns: 1fr;
-    grid-template-rows: 240px minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
     height: calc(100vh - var(--header-height) - 90px);
+    min-height: 0;
   }
 
   .chat-side {
     border-right: none;
-    border-bottom: 1px solid var(--c-border);
+    border-bottom: none;
+    grid-row: 1;
+  }
+
+  .chat-main {
+    grid-row: 1;
+    grid-column: 1;
+  }
+
+  /* 进入对话：列表让位，对话独占整屏 */
+  .chat--mobile-open .chat-side {
+    display: none;
+  }
+
+  /* 未选会话：对话栏让位，只显示列表 */
+  .chat:not(.chat--mobile-open) .chat-main {
+    display: none;
+  }
+
+  .chat-back {
+    display: grid;
+    place-items: center;
+  }
+
+  .chat-head {
+    padding: 0 12px;
+    gap: 8px;
   }
 
   .bubble {
