@@ -21,6 +21,7 @@ const uploadController = require('../controllers/uploadController');
 const userController = require('../controllers/userController');
 const messageController = require('../controllers/messageController');
 const aiController = require('../controllers/aiController');
+const communityController = require('../controllers/communityController');
 const { requireAuth, optionalAuth } = require('../middleware/auth');
 const { singleImage } = require('../middleware/upload');
 
@@ -33,6 +34,10 @@ router.get('/auth/me', requireAuth, authController.me); // 登录态校验
 
 // ---------------- 下拉选项 ----------------
 router.get('/prompts/options', promptController.getOptions);
+
+// ---------------- 分类统计（首页分类入口卡片） ----------------
+// 注意：必须写在 /prompts/:id 之前，否则 "categories" 会被当成 :id
+router.get('/prompts/categories', promptController.getCategoryStats);
 
 // ---------------- 提示词模块 ----------------
 router.get('/prompts', optionalAuth, promptController.listPrompts); // 列表：搜索 + 平台筛选 + 分页 + 权限过滤
@@ -75,6 +80,26 @@ router.post('/messages', requireAuth, messageController.send);
 // ---------------- 文件上传 ----------------
 // singleImage 先处理 multipart，再把文件信息交给控制器生成 URL
 router.post('/upload/image', requireAuth, singleImage, uploadController.uploadImage);
+
+// ---------------- 社区讨论模块 ----------------
+// 路由顺序：/community/topics/:id 与 /community/replies/:id 互不冲突；
+// 浏览公开（游客可看），发帖 / 回复需要登录
+router.get('/community/topics', optionalAuth, communityController.listTopics); // 话题列表
+router.post('/community/topics', requireAuth, communityController.createTopic); // 发布话题
+router.get('/community/topics/:id', optionalAuth, communityController.getTopicDetail); // 话题详情 + 回复
+router.delete('/community/topics/:id', requireAuth, communityController.deleteTopic); // 删除话题（仅作者）
+router.post('/community/topics/:id/pin', requireAuth, communityController.pinTopic); // 置顶/取消置顶（仅管理员）
+router.post('/community/topics/:id/replies', requireAuth, communityController.createReply); // 发表回复
+router.delete('/community/replies/:id', requireAuth, communityController.deleteReply); // 删除回复（仅作者）
+
+// 社区分区（吧）：游客可见分区列表；创建分区 / 加入退出需要登录
+router.get('/community/sections', optionalAuth, communityController.listSections);
+router.post('/community/sections', requireAuth, communityController.createSection);
+router.post('/community/sections/:id/join', requireAuth, communityController.toggleSectionJoin);
+
+// 社区消息提醒：贴主收到回复提醒 / 被回复者收到提醒
+router.get('/community/notifications/unread', requireAuth, communityController.getUnreadNotifications);
+router.get('/community/notifications', requireAuth, communityController.listNotifications);
 
 // ---------------- AI 优化提示词 ----------------
 router.post('/ai/optimize', requireAuth, aiController.optimize);

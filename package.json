@@ -10,8 +10,11 @@
     "init-db": "node scripts/init-db.js",
     "init-db:seed": "node scripts/init-db.js --seed",
     "seed:rich": "node scripts/seed-rich.js",
+    "seed:categories": "node scripts/seed-categories.js",
     "build:edge": "node scripts/build-edge.js",
-    "deploy:edge": "npx supabase functions deploy api --yes"
+    "deploy:edge": "npx supabase functions deploy api --yes",
+    "seed:community": "node scripts/seed-community.js",
+    "seed:sections": "node scripts/seed-sections.js"
   },
   "engines": {
     "node": ">=18"

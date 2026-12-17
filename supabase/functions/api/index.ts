@@ -24193,7 +24193,7 @@ var require_config = __commonJS({
     var upload = {
       // 上传目录：默认 backend/uploads，自动转成绝对路径
       dir: path.resolve(__dirname, "../../", optional("UPLOAD_DIR", "uploads")),
-      // multer 的 limits 单位是字节
+      // 单张图片大小上限（字节）
       maxSizeBytes: optionalInt("MAX_UPLOAD_SIZE_MB", 5) * 1024 * 1024,
       // 图片 URL 前缀：联调时留空，前端通过 Vite 代理 /uploads 访问
       publicBaseUrl: optional("PUBLIC_BASE_URL", "").replace(/\/$/, "")
@@ -35962,7 +35962,12 @@ var require_promptRepo = __commonJS({
       }
       return { whereSql: `WHERE ${conditions.join(" AND ")}`, params };
     }
-    async function findList({ viewerId, keyword, platform, category, page, pageSize }) {
+    var SORT_ORDER_SQL = {
+      time_desc: "ORDER BY p.create_time DESC, p.id DESC",
+      time_asc: "ORDER BY p.create_time ASC, p.id ASC",
+      collections: "ORDER BY collection_count DESC, p.create_time DESC, p.id DESC"
+    };
+    async function findList({ viewerId, keyword, platform, category, page, pageSize, sort }) {
       const { whereSql, params } = buildListFilter({ viewerId, keyword, platform, category });
       const limit = pageSize;
       const offset = (page - 1) * pageSize;
@@ -35985,7 +35990,7 @@ var require_promptRepo = __commonJS({
     FROM \`prompt\` p
     INNER JOIN \`user\` u ON u.id = p.user_id
     ${whereSql}
-    ORDER BY p.create_time DESC, p.id DESC
+    ${SORT_ORDER_SQL[sort] || SORT_ORDER_SQL.time_desc}
     LIMIT ${limit} OFFSET ${offset}
   `;
       return query(sql, params);
@@ -36134,6 +36139,15 @@ var require_promptRepo = __commonJS({
       );
       return row ? Number(row.total) : 0;
     }
+    async function countGroupByCategory(viewerId) {
+      return query(
+        `SELECT p.category AS name, COUNT(*) AS total
+     FROM \`prompt\` p
+     WHERE (p.is_public = 1 OR p.user_id = ?)
+     GROUP BY p.category`,
+        [viewerId || 0]
+      );
+    }
     module.exports = {
       findList,
       countList,
@@ -36148,7 +36162,8 @@ var require_promptRepo = __commonJS({
       countCollectedByUser,
       countAllByUser,
       countPrivateByUser,
-      countReceivedCollections
+      countReceivedCollections,
+      countGroupByCategory
     };
   }
 });
@@ -36354,7 +36369,18 @@ var require_promptService = __commonJS({
       requirePositiveInt,
       normalizePagination
     } = require_validators();
-    var CATEGORIES = ["RAG \u77E5\u8BC6\u5E93", "\u667A\u80FD\u4F53", "\u4EE3\u7801\u63D0\u793A\u8BCD", "\u6587\u672C\u521B\u4F5C", "\u6570\u636E\u5206\u6790"];
+    var CATEGORIES = [
+      "RAG \u77E5\u8BC6\u5E93",
+      "\u667A\u80FD\u4F53",
+      "\u4EE3\u7801\u63D0\u793A\u8BCD",
+      "\u6570\u636E\u5206\u6790",
+      "\u8BFE\u7A0B\u5B66\u4E60",
+      "\u8BBA\u6587\u79D1\u7814",
+      "\u6587\u6863\u5199\u4F5C",
+      "\u6821\u56ED\u6D3B\u52A8",
+      "\u6C42\u804C\u5347\u5B66",
+      "\u751F\u6D3B\u52A9\u624B"
+    ];
     var PLATFORMS = ["\u6263\u5B50", "\u817E\u8BAF\u5143\u5668", "\u901A\u7528\u5927\u6A21\u578B"];
     function parsePromptPayload(payload) {
       const title = requireString(payload.title, "\u6807\u9898", { min: 2, max: 100 });
@@ -36409,6 +36435,8 @@ var require_promptService = __commonJS({
       const category = query.category ? String(query.category) : "";
       const safePlatform = PLATFORMS.includes(platform) ? platform : "";
       const safeCategory = CATEGORIES.includes(category) ? category : "";
+      const SORT_OPTIONS = ["time_desc", "time_asc", "collections"];
+      const sort = SORT_OPTIONS.includes(query.sort) ? query.sort : "time_desc";
       const [list, total] = await Promise.all([
         promptRepo.findList({
           viewerId,
@@ -36416,7 +36444,8 @@ var require_promptService = __commonJS({
           platform: safePlatform,
           category: safeCategory,
           page,
-          pageSize
+          pageSize,
+          sort
         }),
         promptRepo.countList({
           viewerId,
@@ -36471,6 +36500,13 @@ var require_promptService = __commonJS({
       }
       return raw;
     }
+    async function getCategoryStats(viewerId) {
+      const rows = await promptRepo.countGroupByCategory(viewerId);
+      const countMap = new Map(rows.map((row) => [row.name, Number(row.total)]));
+      return {
+        categories: CATEGORIES.map((name) => ({ name, total: countMap.get(name) || 0 }))
+      };
+    }
     module.exports = {
       createPrompt,
       updatePrompt,
@@ -36478,6 +36514,7 @@ var require_promptService = __commonJS({
       listPrompts,
       getPromptDetail,
       assertPromptVisible,
+      getCategoryStats,
       CATEGORIES,
       PLATFORMS
     };
@@ -36518,7 +36555,12 @@ var require_promptController = __commonJS({
         platforms: promptService.PLATFORMS
       });
     });
-    module.exports = { createPrompt, updatePrompt, deletePrompt, listPrompts, getPromptDetail, getOptions };
+    var getCategoryStats = asyncHandler(async (req, res) => {
+      const viewerId = req.user ? req.user.id : null;
+      const data = await promptService.getCategoryStats(viewerId);
+      return ok(res, data);
+    });
+    module.exports = { createPrompt, updatePrompt, deletePrompt, listPrompts, getPromptDetail, getOptions, getCategoryStats };
   }
 });
 
@@ -37657,6 +37699,654 @@ var require_aiController = __commonJS({
   }
 });
 
+// src/repositories/communityRepo.js
+var require_communityRepo = __commonJS({
+  "src/repositories/communityRepo.js"(exports, module) {
+    var { query, queryOne, execute } = require_db2();
+    function escapeLike(value) {
+      return value.replace(/[\\%_]/g, (char) => `\\${char}`);
+    }
+    async function createTopic(userId, title, content, sectionId = null) {
+      const result = await execute(
+        "INSERT INTO `community_topic` (user_id, title, content, section_id) VALUES (?, ?, ?, ?)",
+        [userId, title, content, sectionId]
+      );
+      return result.insertId;
+    }
+    async function findTopicById(topicId) {
+      return queryOne(
+        `SELECT
+       t.id,
+       t.user_id,
+       t.title,
+       t.content,
+       t.is_pinned,
+       t.section_id,
+       s.name AS section_name,
+       t.create_time,
+       COALESCE(NULLIF(u.nickname, ''), u.username) AS author_name,
+       u.avatar_url AS author_avatar_url,
+       (SELECT COUNT(*) FROM \`community_reply\` r WHERE r.topic_id = t.id) AS reply_count
+     FROM \`community_topic\` t
+     INNER JOIN \`user\` u ON u.id = t.user_id
+     LEFT JOIN \`community_section\` s ON s.id = t.section_id
+     WHERE t.id = ?`,
+        [topicId]
+      );
+    }
+    async function findTopicList({ keyword, sectionId = null, pageSize, offset }) {
+      const conditions = [];
+      const params = [];
+      if (sectionId) {
+        conditions.push("t.section_id = ?");
+        params.push(sectionId);
+      } else {
+        conditions.push("t.section_id IS NULL");
+      }
+      if (keyword) {
+        conditions.push("(t.title LIKE ? OR t.content LIKE ?)");
+        const like = `%${escapeLike(keyword)}%`;
+        params.push(like, like);
+      }
+      const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+      const limit = pageSize;
+      return query(
+        `SELECT
+       t.id,
+       t.user_id,
+       t.title,
+       t.content,
+       t.is_pinned,
+       t.section_id,
+       s.name AS section_name,
+       t.create_time,
+       COALESCE(NULLIF(u.nickname, ''), u.username) AS author_name,
+       u.avatar_url AS author_avatar_url,
+       (SELECT COUNT(*) FROM \`community_reply\` r WHERE r.topic_id = t.id) AS reply_count,
+       (SELECT MAX(r.create_time) FROM \`community_reply\` r WHERE r.topic_id = t.id) AS last_reply_time
+     FROM \`community_topic\` t
+     INNER JOIN \`user\` u ON u.id = t.user_id
+     LEFT JOIN \`community_section\` s ON s.id = t.section_id
+     ${whereSql}
+     ORDER BY t.is_pinned DESC, t.create_time DESC, t.id DESC
+     LIMIT ${limit} OFFSET ${offset}`,
+        params
+      );
+    }
+    async function countTopics(keyword, sectionId = null) {
+      const conditions = [];
+      const params = [];
+      if (sectionId) {
+        conditions.push("t.section_id = ?");
+        params.push(sectionId);
+      } else {
+        conditions.push("t.section_id IS NULL");
+      }
+      if (keyword) {
+        conditions.push("(t.title LIKE ? OR t.content LIKE ?)");
+        const like = `%${escapeLike(keyword)}%`;
+        params.push(like, like);
+      }
+      const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+      const row = await queryOne(
+        `SELECT COUNT(*) AS total FROM \`community_topic\` t ${whereSql}`,
+        params
+      );
+      return row ? Number(row.total) : 0;
+    }
+    async function createReply(topicId, userId, content, parentId = null) {
+      const result = await execute(
+        "INSERT INTO `community_reply` (topic_id, user_id, parent_id, content) VALUES (?, ?, ?, ?)",
+        [topicId, userId, parentId, content]
+      );
+      return result.insertId;
+    }
+    async function findReplyById(replyId) {
+      return queryOne(
+        `SELECT
+       r.id,
+       r.topic_id,
+       r.user_id,
+       r.parent_id,
+       r.content,
+       r.create_time,
+       COALESCE(NULLIF(u.nickname, ''), u.username) AS author_name,
+       u.avatar_url AS author_avatar_url
+     FROM \`community_reply\` r
+     INNER JOIN \`user\` u ON u.id = r.user_id
+     WHERE r.id = ?`,
+        [replyId]
+      );
+    }
+    async function listRepliesByTopic(topicId) {
+      return query(
+        `SELECT
+       r.id,
+       r.topic_id,
+       r.user_id,
+       r.parent_id,
+       r.content,
+       r.create_time,
+       COALESCE(NULLIF(u.nickname, ''), u.username) AS author_name,
+       u.avatar_url AS author_avatar_url
+     FROM \`community_reply\` r
+     INNER JOIN \`user\` u ON u.id = r.user_id
+     WHERE r.topic_id = ?
+     ORDER BY r.create_time ASC, r.id ASC`,
+        [topicId]
+      );
+    }
+    async function setPinned(topicId, pinned) {
+      const result = await execute(
+        "UPDATE `community_topic` SET is_pinned = ? WHERE id = ?",
+        [pinned ? 1 : 0, topicId]
+      );
+      return result.affectedRows;
+    }
+    async function deleteTopic(topicId) {
+      const result = await execute("DELETE FROM `community_topic` WHERE id = ?", [topicId]);
+      return result.affectedRows;
+    }
+    async function deleteReply(replyId) {
+      const result = await execute("DELETE FROM `community_reply` WHERE id = ?", [replyId]);
+      return result.affectedRows;
+    }
+    async function createSection(ownerId, name, description) {
+      const result = await execute(
+        "INSERT INTO `community_section` (owner_id, name, description) VALUES (?, ?, ?)",
+        [ownerId, name, description]
+      );
+      return result.insertId;
+    }
+    async function findSectionByName(name) {
+      return queryOne("SELECT id, name FROM `community_section` WHERE name = ?", [name]);
+    }
+    async function findSectionById(sectionId) {
+      return queryOne(
+        `SELECT
+       s.id,
+       s.name,
+       s.description,
+       s.owner_id,
+       s.create_time,
+       COALESCE(NULLIF(u.nickname, ''), u.username) AS owner_name,
+       (SELECT COUNT(*) FROM \`community_section_member\` m WHERE m.section_id = s.id) AS member_count,
+       (SELECT COUNT(*) FROM \`community_topic\` t WHERE t.section_id = s.id) AS topic_count
+     FROM \`community_section\` s
+     INNER JOIN \`user\` u ON u.id = s.owner_id
+     WHERE s.id = ?`,
+        [sectionId]
+      );
+    }
+    async function listSections() {
+      return query(
+        `SELECT
+       s.id,
+       s.name,
+       s.description,
+       s.owner_id,
+       s.create_time,
+       COALESCE(NULLIF(u.nickname, ''), u.username) AS owner_name,
+       (SELECT COUNT(*) FROM \`community_section_member\` m WHERE m.section_id = s.id) AS member_count,
+       (SELECT COUNT(*) FROM \`community_topic\` t WHERE t.section_id = s.id) AS topic_count
+     FROM \`community_section\` s
+     INNER JOIN \`user\` u ON u.id = s.owner_id
+     ORDER BY topic_count DESC, member_count DESC, s.create_time ASC, s.id ASC`
+      );
+    }
+    async function findMembership(sectionId, userId) {
+      return queryOne(
+        "SELECT id FROM `community_section_member` WHERE section_id = ? AND user_id = ?",
+        [sectionId, userId]
+      );
+    }
+    async function addMember(sectionId, userId) {
+      await execute(
+        "INSERT INTO `community_section_member` (section_id, user_id) VALUES (?, ?)",
+        [sectionId, userId]
+      );
+    }
+    async function removeMember(sectionId, userId) {
+      await execute(
+        "DELETE FROM `community_section_member` WHERE section_id = ? AND user_id = ?",
+        [sectionId, userId]
+      );
+    }
+    async function listJoinedSectionIds(userId) {
+      const rows = await query(
+        "SELECT section_id FROM `community_section_member` WHERE user_id = ?",
+        [userId]
+      );
+      return rows.map((row) => Number(row.section_id));
+    }
+    async function createNotification({ userId, actorId, type, topicId, replyId = null, content = "" }) {
+      const result = await execute(
+        "INSERT INTO `community_notification` (user_id, actor_id, type, topic_id, reply_id, content) VALUES (?, ?, ?, ?, ?, ?)",
+        [userId, actorId, type, topicId, replyId, content]
+      );
+      return result.insertId;
+    }
+    async function countUnreadNotifications(userId) {
+      const row = await queryOne(
+        "SELECT COUNT(*) AS total FROM `community_notification` WHERE user_id = ? AND is_read = 0",
+        [userId]
+      );
+      return row ? Number(row.total) : 0;
+    }
+    async function listNotifications(userId, limit = 50) {
+      return query(
+        `SELECT
+       n.id,
+       n.type,
+       n.topic_id,
+       n.reply_id,
+       n.content,
+       n.is_read,
+       n.create_time,
+       n.actor_id,
+       COALESCE(NULLIF(a.nickname, ''), a.username) AS actor_name,
+       a.avatar_url AS actor_avatar_url,
+       t.title AS topic_title,
+       t.section_id
+     FROM \`community_notification\` n
+     INNER JOIN \`user\` a ON a.id = n.actor_id
+     LEFT JOIN \`community_topic\` t ON t.id = n.topic_id
+     WHERE n.user_id = ?
+     ORDER BY n.create_time DESC, n.id DESC
+     LIMIT ${Number(limit) || 50}`,
+        [userId]
+      );
+    }
+    async function markNotificationsRead(userId) {
+      await execute(
+        "UPDATE `community_notification` SET is_read = 1 WHERE user_id = ? AND is_read = 0",
+        [userId]
+      );
+    }
+    module.exports = {
+      createTopic,
+      setPinned,
+      findTopicById,
+      findTopicList,
+      countTopics,
+      createReply,
+      findReplyById,
+      listRepliesByTopic,
+      deleteTopic,
+      deleteReply,
+      createSection,
+      findSectionByName,
+      findSectionById,
+      listSections,
+      findMembership,
+      addMember,
+      removeMember,
+      listJoinedSectionIds,
+      createNotification,
+      countUnreadNotifications,
+      listNotifications,
+      markNotificationsRead
+    };
+  }
+});
+
+// src/services/communityService.js
+var require_communityService = __commonJS({
+  "src/services/communityService.js"(exports, module) {
+    var communityRepo = require_communityRepo();
+    var { NotFoundError, ValidationError, ForbiddenError } = require_errors();
+    var {
+      requirePositiveInt,
+      requireString,
+      normalizePagination
+    } = require_validators();
+    function buildReplyTree(rows, topicOwnerId) {
+      const map = /* @__PURE__ */ new Map();
+      rows.forEach((row) => {
+        map.set(row.id, {
+          id: row.id,
+          user_id: row.user_id,
+          parent_id: row.parent_id,
+          content: row.content,
+          create_time: row.create_time,
+          author_name: row.author_name,
+          author_avatar_url: row.author_avatar_url || null,
+          // 楼主本人的回复打「楼主」标，方便认人
+          is_author: row.user_id === topicOwnerId,
+          reply_to_name: null,
+          replies: []
+        });
+      });
+      const roots = [];
+      rows.forEach((row) => {
+        const node = map.get(row.id);
+        if (!row.parent_id || !map.has(row.parent_id)) {
+          roots.push(node);
+          return;
+        }
+        const parent = map.get(row.parent_id);
+        node.reply_to_name = parent.author_name;
+        let root = parent;
+        let guard = 0;
+        while (root.parent_id && map.has(root.parent_id) && guard < 20) {
+          root = map.get(root.parent_id);
+          guard += 1;
+        }
+        root.replies.push(node);
+      });
+      return roots;
+    }
+    async function addTopic(userId, payload) {
+      const title = requireString(payload?.title, "\u8BDD\u9898\u6807\u9898", { min: 1, max: 80 });
+      const content = requireString(payload?.content, "\u8BDD\u9898\u5185\u5BB9", { min: 1, max: 5e3 });
+      let sectionId = null;
+      if (payload?.section_id !== void 0 && payload?.section_id !== null && payload?.section_id !== "") {
+        sectionId = requirePositiveInt(payload.section_id, "\u5206\u533A ID");
+        const section = await communityRepo.findSectionById(sectionId);
+        if (!section) {
+          throw new NotFoundError("\u5206\u533A\u4E0D\u5B58\u5728\u6216\u5DF2\u89E3\u6563");
+        }
+      }
+      const topicId = await communityRepo.createTopic(userId, title, content, sectionId);
+      const topic = await communityRepo.findTopicById(topicId);
+      return { ...topic, is_mine: true };
+    }
+    async function listTopics(query = {}, viewerId = null) {
+      const { page, pageSize } = normalizePagination(query);
+      const keyword = typeof query.keyword === "string" ? query.keyword.trim().slice(0, 50) : "";
+      let sectionId = null;
+      if (query.section_id !== void 0 && query.section_id !== null && query.section_id !== "") {
+        sectionId = requirePositiveInt(query.section_id, "\u5206\u533A ID");
+        const section = await communityRepo.findSectionById(sectionId);
+        if (!section) {
+          throw new NotFoundError("\u5206\u533A\u4E0D\u5B58\u5728\u6216\u5DF2\u89E3\u6563");
+        }
+      }
+      const [list, total] = await Promise.all([
+        communityRepo.findTopicList({ keyword, sectionId, pageSize, offset: (page - 1) * pageSize }),
+        communityRepo.countTopics(keyword, sectionId)
+      ]);
+      return {
+        list: list.map((item) => ({
+          ...item,
+          // 正文截断成摘要，列表页不需要整篇
+          summary: String(item.content || "").slice(0, 160),
+          is_mine: Boolean(viewerId) && Number(item.user_id) === Number(viewerId)
+        })),
+        total,
+        page,
+        pageSize
+      };
+    }
+    async function getTopicDetail(topicIdParam, viewerId = null) {
+      const topicId = requirePositiveInt(topicIdParam, "\u8BDD\u9898 ID");
+      const topic = await communityRepo.findTopicById(topicId);
+      if (!topic) {
+        throw new NotFoundError("\u8BDD\u9898\u4E0D\u5B58\u5728\u6216\u5DF2\u88AB\u5220\u9664");
+      }
+      const rows = await communityRepo.listRepliesByTopic(topicId);
+      return {
+        topic: {
+          ...topic,
+          is_mine: Boolean(viewerId) && Number(topic.user_id) === Number(viewerId)
+        },
+        replies: buildReplyTree(rows, topic.user_id),
+        reply_total: rows.length
+      };
+    }
+    async function addReply(userId, topicIdParam, content, parentIdParam) {
+      const topicId = requirePositiveInt(topicIdParam, "\u8BDD\u9898 ID");
+      const topic = await communityRepo.findTopicById(topicId);
+      if (!topic) {
+        throw new NotFoundError("\u8BDD\u9898\u4E0D\u5B58\u5728\u6216\u5DF2\u88AB\u5220\u9664\uFF0C\u65E0\u6CD5\u56DE\u590D");
+      }
+      const text = requireString(content, "\u56DE\u590D\u5185\u5BB9", { min: 1, max: 500 });
+      let parentId = null;
+      let parent = null;
+      if (parentIdParam !== void 0 && parentIdParam !== null && parentIdParam !== "") {
+        parentId = requirePositiveInt(parentIdParam, "\u56DE\u590D\u7684\u697C\u5C42 ID");
+        parent = await communityRepo.findReplyById(parentId);
+        if (!parent) {
+          throw new NotFoundError("\u8981\u56DE\u590D\u7684\u697C\u5C42\u4E0D\u5B58\u5728");
+        }
+        if (Number(parent.topic_id) !== topicId) {
+          throw new ValidationError("\u8981\u56DE\u590D\u7684\u697C\u5C42\u4E0D\u5C5E\u4E8E\u8FD9\u4E2A\u8BDD\u9898");
+        }
+      }
+      const replyId = await communityRepo.createReply(topicId, userId, text, parentId);
+      const reply = await communityRepo.findReplyById(replyId);
+      try {
+        const preview = text.slice(0, 120);
+        const targets = [];
+        if (parent) {
+          targets.push({ userId: parent.user_id, type: "reply_reply" });
+          if (Number(parent.user_id) !== Number(topic.user_id)) {
+            targets.push({ userId: topic.user_id, type: "topic_reply" });
+          }
+        } else {
+          targets.push({ userId: topic.user_id, type: "topic_reply" });
+        }
+        const notified = /* @__PURE__ */ new Set();
+        for (const target of targets) {
+          const receiverId = Number(target.userId);
+          if (!receiverId || receiverId === Number(userId) || notified.has(receiverId)) continue;
+          notified.add(receiverId);
+          await communityRepo.createNotification({
+            userId: receiverId,
+            actorId: userId,
+            type: target.type,
+            topicId,
+            replyId,
+            content: preview
+          });
+        }
+      } catch (error) {
+        console.error("\u5199\u5165\u793E\u533A\u63D0\u9192\u5931\u8D25:", error.message);
+      }
+      return {
+        ...reply,
+        is_author: reply.user_id === topic.user_id,
+        reply_to_name: parent ? parent.author_name : null
+      };
+    }
+    var ADMIN_USERNAME = "demo";
+    async function setTopicPinned(topicIdParam, user, pinned) {
+      if (user?.username !== ADMIN_USERNAME) {
+        throw new ForbiddenError("\u53EA\u6709\u7BA1\u7406\u5458\u53EF\u4EE5\u7F6E\u9876\u8BDD\u9898");
+      }
+      const topicId = requirePositiveInt(topicIdParam, "\u8BDD\u9898 ID");
+      const topic = await communityRepo.findTopicById(topicId);
+      if (!topic) {
+        throw new NotFoundError("\u8BDD\u9898\u4E0D\u5B58\u5728\u6216\u5DF2\u88AB\u5220\u9664");
+      }
+      await communityRepo.setPinned(topicId, pinned);
+      return { id: topicId, is_pinned: pinned ? 1 : 0 };
+    }
+    async function removeTopic(topicIdParam, userId) {
+      const topicId = requirePositiveInt(topicIdParam, "\u8BDD\u9898 ID");
+      const topic = await communityRepo.findTopicById(topicId);
+      if (!topic) {
+        throw new NotFoundError("\u8BDD\u9898\u4E0D\u5B58\u5728\u6216\u5DF2\u88AB\u5220\u9664");
+      }
+      if (Number(topic.user_id) !== Number(userId)) {
+        throw new ForbiddenError("\u53EA\u80FD\u5220\u9664\u81EA\u5DF1\u53D1\u5E03\u7684\u8BDD\u9898");
+      }
+      await communityRepo.deleteTopic(topicId);
+      return { deleted: true };
+    }
+    async function removeReply(replyIdParam, userId) {
+      const replyId = requirePositiveInt(replyIdParam, "\u697C\u5C42 ID");
+      const reply = await communityRepo.findReplyById(replyId);
+      if (!reply) {
+        throw new NotFoundError("\u56DE\u590D\u4E0D\u5B58\u5728\u6216\u5DF2\u88AB\u5220\u9664");
+      }
+      if (Number(reply.user_id) !== Number(userId)) {
+        throw new ForbiddenError("\u53EA\u80FD\u5220\u9664\u81EA\u5DF1\u7684\u56DE\u590D");
+      }
+      await communityRepo.deleteReply(replyId);
+      return { deleted: true };
+    }
+    async function listSections(viewerId = null) {
+      const [sections, joinedIds] = await Promise.all([
+        communityRepo.listSections(),
+        viewerId ? communityRepo.listJoinedSectionIds(viewerId) : Promise.resolve([])
+      ]);
+      const joinedSet = new Set(joinedIds.map(Number));
+      return sections.map((item) => ({
+        ...item,
+        member_count: Number(item.member_count || 0),
+        topic_count: Number(item.topic_count || 0),
+        is_owner: Boolean(viewerId) && Number(item.owner_id) === Number(viewerId),
+        joined: joinedSet.has(Number(item.id))
+      }));
+    }
+    async function addSection(userId, payload) {
+      const name = requireString(payload?.name, "\u5206\u533A\u540D\u79F0", { min: 2, max: 20 });
+      const description = typeof payload?.description === "string" ? payload.description.trim().slice(0, 100) : "";
+      const exists = await communityRepo.findSectionByName(name);
+      if (exists) {
+        throw new ValidationError("\u8FD9\u4E2A\u5206\u533A\u540D\u79F0\u5DF2\u7ECF\u6709\u4EBA\u7528\u4E86\uFF0C\u6362\u4E00\u4E2A\u8BD5\u8BD5");
+      }
+      const sectionId = await communityRepo.createSection(userId, name, description);
+      await communityRepo.addMember(sectionId, userId);
+      const section = await communityRepo.findSectionById(sectionId);
+      return {
+        ...section,
+        member_count: Number(section.member_count || 0),
+        topic_count: Number(section.topic_count || 0),
+        is_owner: true,
+        joined: true
+      };
+    }
+    async function toggleSectionJoin(sectionIdParam, userId) {
+      const sectionId = requirePositiveInt(sectionIdParam, "\u5206\u533A ID");
+      const section = await communityRepo.findSectionById(sectionId);
+      if (!section) {
+        throw new NotFoundError("\u5206\u533A\u4E0D\u5B58\u5728\u6216\u5DF2\u89E3\u6563");
+      }
+      const existing = await communityRepo.findMembership(sectionId, userId);
+      if (existing) {
+        await communityRepo.removeMember(sectionId, userId);
+      } else {
+        await communityRepo.addMember(sectionId, userId);
+      }
+      const updated = await communityRepo.findSectionById(sectionId);
+      return {
+        id: sectionId,
+        joined: !existing,
+        member_count: Number(updated.member_count || 0)
+      };
+    }
+    async function listNotifications(userId) {
+      const rows = await communityRepo.listNotifications(userId, 50);
+      await communityRepo.markNotificationsRead(userId);
+      return {
+        list: rows,
+        total: rows.length
+      };
+    }
+    async function getUnreadNotificationCount(userId) {
+      const unread = await communityRepo.countUnreadNotifications(userId);
+      return { unread };
+    }
+    module.exports = {
+      addTopic,
+      listTopics,
+      getTopicDetail,
+      addReply,
+      removeTopic,
+      removeReply,
+      setTopicPinned,
+      buildReplyTree,
+      listSections,
+      addSection,
+      toggleSectionJoin,
+      listNotifications,
+      getUnreadNotificationCount
+    };
+  }
+});
+
+// src/controllers/communityController.js
+var require_communityController = __commonJS({
+  "src/controllers/communityController.js"(exports, module) {
+    var communityService = require_communityService();
+    var { ok, created, paginated } = require_response2();
+    var asyncHandler = require_asyncHandler();
+    var listTopics = asyncHandler(async (req, res) => {
+      const viewerId = req.user ? req.user.id : null;
+      const data = await communityService.listTopics(req.query, viewerId);
+      return paginated(res, data.list, data.total, data.page, data.pageSize);
+    });
+    var createTopic = asyncHandler(async (req, res) => {
+      const topic = await communityService.addTopic(req.user.id, req.body);
+      return created(res, { topic }, "\u8BDD\u9898\u53D1\u5E03\u6210\u529F");
+    });
+    var getTopicDetail = asyncHandler(async (req, res) => {
+      const viewerId = req.user ? req.user.id : null;
+      const data = await communityService.getTopicDetail(req.params.id, viewerId);
+      return ok(res, data);
+    });
+    var deleteTopic = asyncHandler(async (req, res) => {
+      const data = await communityService.removeTopic(req.params.id, req.user.id);
+      return ok(res, data, "\u8BDD\u9898\u5DF2\u5220\u9664");
+    });
+    var createReply = asyncHandler(async (req, res) => {
+      const reply = await communityService.addReply(
+        req.user.id,
+        req.params.id,
+        req.body?.content,
+        req.body?.parent_id
+      );
+      return created(res, { reply }, reply.parent_id ? "\u56DE\u590D\u6210\u529F" : "\u56DE\u590D\u6210\u529F");
+    });
+    var deleteReply = asyncHandler(async (req, res) => {
+      const data = await communityService.removeReply(req.params.id, req.user.id);
+      return ok(res, data, "\u56DE\u590D\u5DF2\u5220\u9664");
+    });
+    var pinTopic = asyncHandler(async (req, res) => {
+      const pinned = Boolean(req.body?.pinned);
+      const data = await communityService.setTopicPinned(req.params.id, req.user, pinned);
+      return ok(res, data, pinned ? "\u8BDD\u9898\u5DF2\u7F6E\u9876" : "\u5DF2\u53D6\u6D88\u7F6E\u9876");
+    });
+    var listSections = asyncHandler(async (req, res) => {
+      const viewerId = req.user ? req.user.id : null;
+      const sections = await communityService.listSections(viewerId);
+      return ok(res, { sections });
+    });
+    var createSection = asyncHandler(async (req, res) => {
+      const section = await communityService.addSection(req.user.id, req.body);
+      return created(res, { section }, "\u5206\u533A\u521B\u5EFA\u6210\u529F");
+    });
+    var toggleSectionJoin = asyncHandler(async (req, res) => {
+      const data = await communityService.toggleSectionJoin(req.params.id, req.user.id);
+      return ok(res, data, data.joined ? "\u5DF2\u52A0\u5165\u5206\u533A" : "\u5DF2\u9000\u51FA\u5206\u533A");
+    });
+    var getUnreadNotifications = asyncHandler(async (req, res) => {
+      const data = await communityService.getUnreadNotificationCount(req.user.id);
+      return ok(res, data);
+    });
+    var listNotifications = asyncHandler(async (req, res) => {
+      const data = await communityService.listNotifications(req.user.id);
+      return ok(res, data);
+    });
+    module.exports = {
+      listTopics,
+      createTopic,
+      getTopicDetail,
+      deleteTopic,
+      createReply,
+      deleteReply,
+      pinTopic,
+      listSections,
+      createSection,
+      toggleSectionJoin,
+      getUnreadNotifications,
+      listNotifications
+    };
+  }
+});
+
 // src/middleware/auth.js
 var require_auth = __commonJS({
   "src/middleware/auth.js"(exports, module) {
@@ -37711,6 +38401,7 @@ var require_routes = __commonJS({
     var userController = require_userController();
     var messageController = require_messageController();
     var aiController = require_aiController();
+    var communityController = require_communityController();
     var { requireAuth, optionalAuth } = require_auth();
     var { singleImage } = require_upload();
     var router = express.Router();
@@ -37718,6 +38409,7 @@ var require_routes = __commonJS({
     router.post("/auth/login", authController.login);
     router.get("/auth/me", requireAuth, authController.me);
     router.get("/prompts/options", promptController.getOptions);
+    router.get("/prompts/categories", promptController.getCategoryStats);
     router.get("/prompts", optionalAuth, promptController.listPrompts);
     router.post("/prompts", requireAuth, promptController.createPrompt);
     router.get("/prompts/:id", optionalAuth, promptController.getPromptDetail);
@@ -37740,6 +38432,18 @@ var require_routes = __commonJS({
     router.get("/messages/:peerId", requireAuth, messageController.getHistory);
     router.post("/messages", requireAuth, messageController.send);
     router.post("/upload/image", requireAuth, singleImage, uploadController.uploadImage);
+    router.get("/community/topics", optionalAuth, communityController.listTopics);
+    router.post("/community/topics", requireAuth, communityController.createTopic);
+    router.get("/community/topics/:id", optionalAuth, communityController.getTopicDetail);
+    router.delete("/community/topics/:id", requireAuth, communityController.deleteTopic);
+    router.post("/community/topics/:id/pin", requireAuth, communityController.pinTopic);
+    router.post("/community/topics/:id/replies", requireAuth, communityController.createReply);
+    router.delete("/community/replies/:id", requireAuth, communityController.deleteReply);
+    router.get("/community/sections", optionalAuth, communityController.listSections);
+    router.post("/community/sections", requireAuth, communityController.createSection);
+    router.post("/community/sections/:id/join", requireAuth, communityController.toggleSectionJoin);
+    router.get("/community/notifications/unread", requireAuth, communityController.getUnreadNotifications);
+    router.get("/community/notifications", requireAuth, communityController.listNotifications);
     router.post("/ai/optimize", requireAuth, aiController.optimize);
     module.exports = router;
   }

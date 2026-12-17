@@ -21,7 +21,18 @@ const {
 } = require('../utils/validators');
 
 // 分类下拉选项（前端也维护一份用于渲染，后端这里是权威白名单）
-const CATEGORIES = ['RAG 知识库', '智能体', '代码提示词', '文本创作', '数据分析'];
+const CATEGORIES = [
+  'RAG 知识库',
+  '智能体',
+  '代码提示词',
+  '数据分析',
+  '课程学习',
+  '论文科研',
+  '文档写作',
+  '校园活动',
+  '求职升学',
+  '生活助手',
+];
 
 // 适配平台下拉（差异化功能 2：只做标签，不调用任何平台接口）
 const PLATFORMS = ['扣子', '腾讯元器', '通用大模型'];
@@ -130,6 +141,10 @@ async function listPrompts(query, viewerId) {
   const safePlatform = PLATFORMS.includes(platform) ? platform : '';
   const safeCategory = CATEGORIES.includes(category) ? category : '';
 
+  // 排序白名单：time_desc 最新（默认）/ time_asc 从早到晚 / collections 收藏最多
+  const SORT_OPTIONS = ['time_desc', 'time_asc', 'collections'];
+  const sort = SORT_OPTIONS.includes(query.sort) ? query.sort : 'time_desc';
+
   const [list, total] = await Promise.all([
     promptRepo.findList({
       viewerId,
@@ -138,6 +153,7 @@ async function listPrompts(query, viewerId) {
       category: safeCategory,
       page,
       pageSize,
+      sort,
     }),
     promptRepo.countList({
       viewerId,
@@ -219,6 +235,19 @@ async function assertPromptVisible(promptId, viewerId) {
   return raw;
 }
 
+/**
+ * 分类统计（首页分类入口卡片）
+ * 返回白名单里的全部分类（没数据的分类 total=0，前端固定展示入口不闪没）
+ * @param {number|null} viewerId 当前登录用户 id，游客为 null
+ */
+async function getCategoryStats(viewerId) {
+  const rows = await promptRepo.countGroupByCategory(viewerId);
+  const countMap = new Map(rows.map((row) => [row.name, Number(row.total)]));
+  return {
+    categories: CATEGORIES.map((name) => ({ name, total: countMap.get(name) || 0 })),
+  };
+}
+
 module.exports = {
   createPrompt,
   updatePrompt,
@@ -226,6 +255,7 @@ module.exports = {
   listPrompts,
   getPromptDetail,
   assertPromptVisible,
+  getCategoryStats,
   CATEGORIES,
   PLATFORMS,
 };

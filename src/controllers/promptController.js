@@ -64,4 +64,14 @@ const getOptions = asyncHandler(async (req, res) => {
   });
 });
 
-module.exports = { createPrompt, updatePrompt, deletePrompt, listPrompts, getPromptDetail, getOptions };
+/**
+ * GET /api/prompts/categories  分类统计（首页分类入口卡片）
+ * 返回每个分类的提示词数量；登录后额外包含自己的私有提示词
+ */
+const getCategoryStats = asyncHandler(async (req, res) => {
+  const viewerId = req.user ? req.user.id : null;
+  const data = await promptService.getCategoryStats(viewerId);
+  return ok(res, data);
+});
+
+module.exports = { createPrompt, updatePrompt, deletePrompt, listPrompts, getPromptDetail, getOptions, getCategoryStats };

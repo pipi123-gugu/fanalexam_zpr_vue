@@ -67,7 +67,19 @@ function buildListFilter({ viewerId, keyword, platform, category }) {
  * @param {number} options.page     页码，从 1 开始
  * @param {number} options.pageSize 每页条数
  */
-async function findList({ viewerId, keyword, platform, category, page, pageSize }) {
+/**
+ * 排序白名单映射：
+ *   time_desc    最新发布（默认）
+ *   time_asc     发布时间从早到晚
+ *   collections  收藏最多（收藏数相同时按时间倒序）
+ */
+const SORT_ORDER_SQL = {
+  time_desc: 'ORDER BY p.create_time DESC, p.id DESC',
+  time_asc: 'ORDER BY p.create_time ASC, p.id ASC',
+  collections: 'ORDER BY collection_count DESC, p.create_time DESC, p.id DESC',
+};
+
+async function findList({ viewerId, keyword, platform, category, page, pageSize, sort }) {
   const { whereSql, params } = buildListFilter({ viewerId, keyword, platform, category });
 
   // LIMIT / OFFSET 在部分 MySQL 版本下用 ? 占位会报错，
@@ -94,7 +106,7 @@ async function findList({ viewerId, keyword, platform, category, page, pageSize 
     FROM \`prompt\` p
     INNER JOIN \`user\` u ON u.id = p.user_id
     ${whereSql}
-    ORDER BY p.create_time DESC, p.id DESC
+    ${SORT_ORDER_SQL[sort] || SORT_ORDER_SQL.time_desc}
     LIMIT ${limit} OFFSET ${offset}
   `;
 
@@ -302,6 +314,21 @@ async function countReceivedCollections(userId) {
   return row ? Number(row.total) : 0;
 }
 
+/**
+ * 按分类统计提示词数量（首页分类入口卡片）
+ * 权限规则与列表一致：公开的 + 自己的私有（游客只统计公开）
+ * @param {number|null} viewerId 当前登录用户 id，游客为 null
+ */
+async function countGroupByCategory(viewerId) {
+  return query(
+    `SELECT p.category AS name, COUNT(*) AS total
+     FROM \`prompt\` p
+     WHERE (p.is_public = 1 OR p.user_id = ?)
+     GROUP BY p.category`,
+    [viewerId || 0]
+  );
+}
+
 module.exports = {
   findList,
   countList,
@@ -317,4 +344,5 @@ module.exports = {
   countAllByUser,
   countPrivateByUser,
   countReceivedCollections,
+  countGroupByCategory,
 };
