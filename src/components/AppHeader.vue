@@ -7,7 +7,7 @@
  * 导航设计说明（答辩可讲）：
  *   之前的「发布提示词」导航、「＋ 新建」按钮、首页大按钮三个入口指向同一个页面，
  *   属于重复入口。现在只保留右侧一个「＋ 发布」按钮，
- *   腾出的位置放真正缺少的个人功能页：我的关注 / 我的收藏 / 我的留言 / 私信。
+ *   腾出的位置放真正缺少的个人功能页：社区讨论 / 我的收藏 / 我的留言 / 私信。
  *   未登录时这几个页面本来也进不去（后端 requireAuth），所以只给游客显示「提示词广场」。
  *
  * 私信红点读 messageStore.unread，留言红点读 messageStore.commentUnread；
@@ -30,7 +30,10 @@ const avatarText = computed(() => (authStore.nickname.value || '?').charAt(0).to
 
 // 红点数字：超过 99 显示 99+，避免徽标被撑得很长
 const badgeText = computed(() => (messageStore.unread.value > 99 ? '99+' : messageStore.unread.value));
-const commentBadgeText = computed(() => (messageStore.commentUnread.value > 99 ? '99+' : messageStore.commentUnread.value));
+const notifyBadgeText = computed(() => {
+  const total = messageStore.commentUnread.value + messageStore.communityUnread.value;
+  return total > 99 ? '99+' : total;
+});
 
 // 移动端抽屉开关
 const menuOpen = ref(false);
@@ -56,9 +59,9 @@ function handleLogout() {
 // auth：需登录才显示；badge：未读红点类型（comment 留言 / message 私信）
 const NAV_ITEMS = [
   { name: 'home', to: '/', label: '提示词广场', auth: false, badge: '' },
-  { name: 'my-following', to: '/me/following', label: '我的关注', auth: true, badge: '' },
+  { name: 'community', to: '/community', label: '社区讨论', auth: false, badge: '' },
   { name: 'my-collections', to: '/me/collections', label: '我的收藏', auth: true, badge: '' },
-  { name: 'my-comments', to: '/me/comments', label: '我的留言', auth: true, badge: 'comment' },
+  { name: 'notifications', to: '/notifications', label: '消息提醒', auth: true, badge: 'notify' },
   { name: 'messages', to: '/messages', label: '私信', auth: true, badge: 'message' },
 ];
 
@@ -68,6 +71,15 @@ const visibleNav = computed(() =>
 );
 
 const navEl = ref(null);
+
+/** 导航激活判断：社区子页面（话题详情 / 分区广场 / 消息提醒）都算「社区讨论」激活 */
+function isNavActive(item) {
+  if (item.name === 'community') {
+    return ['community', 'community-detail', 'community-sections'].includes(route.name);
+  }
+  return route.name === item.name;
+}
+
 // 药丸状态：x=translateX 位移，w=宽度，visible 显隐，noAnim 首帧禁用过渡（避免从最左端滑入）
 const pill = reactive({ x: 0, w: 0, visible: false, noAnim: true });
 
@@ -76,7 +88,7 @@ const pill = reactive({ x: 0, w: 0, visible: false, noAnim: true });
  * 药丸用 transform: translateX(x) + width(w) 配合 spring 弹性曲线平滑滑向目标项。
  */
 function updatePill() {
-  const idx = visibleNav.value.findIndex((i) => i.name === route.name);
+  const idx = visibleNav.value.findIndex((i) => isNavActive(i));
   if (idx < 0 || !navEl.value) {
     pill.visible = false;
     return;
@@ -146,13 +158,16 @@ watch(
           :key="item.name"
           :to="item.to"
           class="nav-link"
-          :class="{ 'nav-link--badge': item.badge, active: route.name === item.name }"
+          :class="{ 'nav-link--badge': item.badge, active: isNavActive(item) }"
         >
           {{ item.label }}
           <span
-            v-if="item.badge === 'comment' && messageStore.commentUnread.value > 0"
+            v-if="
+              item.badge === 'notify' &&
+              messageStore.commentUnread.value + messageStore.communityUnread.value > 0
+            "
             class="nav-badge"
-          >{{ commentBadgeText }}</span>
+          >{{ notifyBadgeText }}</span>
           <span
             v-if="item.badge === 'message' && messageStore.unread.value > 0"
             class="nav-badge"
@@ -197,7 +212,15 @@ watch(
         <span class="bars" :class="{ open: menuOpen }" aria-hidden="true">
           <i></i><i></i><i></i>
         </span>
-        <span v-if="messageStore.unread.value + messageStore.commentUnread.value > 0" class="toggle-dot"></span>
+        <span
+          v-if="
+            messageStore.unread.value +
+              messageStore.commentUnread.value +
+              messageStore.communityUnread.value >
+            0
+          "
+          class="toggle-dot"
+        ></span>
       </button>
     </div>
 
@@ -212,11 +235,13 @@ watch(
           <template v-if="authStore.isLoggedIn.value">
             <router-link to="/create" class="drawer-link drawer-link--cta">＋ 发布提示词</router-link>
             <router-link
-              to="/me/following"
+              to="/community"
               class="drawer-link"
-              :class="{ active: route.name === 'my-following' }"
+              :class="{
+                active: ['community', 'community-detail', 'community-sections'].includes(route.name),
+              }"
             >
-              我的关注
+              社区讨论
             </router-link>
             <router-link
               to="/me/collections"
@@ -226,12 +251,15 @@ watch(
               我的收藏
             </router-link>
             <router-link
-              to="/me/comments"
+              to="/notifications"
               class="drawer-link"
-              :class="{ active: route.name === 'my-comments' }"
+              :class="{ active: route.name === 'notifications' }"
             >
-              我的留言
-              <span v-if="messageStore.commentUnread.value > 0" class="nav-badge">{{ commentBadgeText }}</span>
+              消息提醒
+              <span
+                v-if="messageStore.commentUnread.value + messageStore.communityUnread.value > 0"
+                class="nav-badge"
+              >{{ notifyBadgeText }}</span>
             </router-link>
             <router-link
               to="/messages"

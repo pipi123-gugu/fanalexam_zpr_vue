@@ -63,6 +63,11 @@ export const promptApi = {
   options() {
     return client.get('/prompts/options');
   },
+
+  /** 分类统计（首页分类入口卡片：每个分类的提示词数量） */
+  categories() {
+    return client.get('/prompts/categories');
+  },
 };
 
 /** 收藏相关 */
@@ -189,6 +194,107 @@ export const aiApi = {
   optimize(payload) {
     // 大模型生成耗时比普通接口长，单独放宽超时时间
     return client.post('/ai/optimize', payload, { timeout: 60000 });
+  },
+};
+
+/** 社区讨论相关 */
+export const communityApi = {
+  /**
+   * 话题列表（分页 + 关键词搜索，游客可看）
+   * @param {{keyword?:string, page?:number, pageSize?:number}} params
+   */
+  list(params) {
+    return client.get('/community/topics', { params });
+  },
+
+  /**
+   * 发布话题（需登录）
+   * @param {{title:string, content:string}} payload
+   */
+  createTopic(payload) {
+    return client.post('/community/topics', payload);
+  },
+
+  /**
+   * 话题详情 + 回复列表（游客可看）
+   * @param {number} id 话题 id
+   */
+  detail(id) {
+    return client.get(`/community/topics/${id}`);
+  },
+
+  /**
+   * 删除话题（仅作者）
+   * @param {number} id 话题 id
+   */
+  removeTopic(id) {
+    return client.delete(`/community/topics/${id}`);
+  },
+
+  /**
+   * 置顶 / 取消置顶话题（仅管理员 demo）
+   * @param {number} id 话题 id
+   * @param {boolean} pinned true=置顶 false=取消
+   */
+  setPin(id, pinned) {
+    return client.post(`/community/topics/${id}/pin`, { pinned });
+  },
+
+  /**
+   * 发表回复（需登录）
+   * @param {number} topicId 话题 id
+   * @param {string} content 内容
+   * @param {number|null} [parentId] 回复的楼层 id；不传表示直接回复话题
+   */
+  createReply(topicId, content, parentId = null) {
+    const payload = { content };
+    if (parentId) payload.parent_id = parentId;
+    return client.post(`/community/topics/${topicId}/replies`, payload);
+  },
+
+  /**
+   * 删除回复（仅作者）
+   * @param {number} replyId 楼层 id
+   */
+  removeReply(replyId) {
+    return client.delete(`/community/replies/${replyId}`);
+  },
+
+  /**
+   * 话题列表参数补充：sectionId 可选，不传为公共社区
+   * @param {{keyword?:string, page?:number, pageSize?:number, section_id?:number}} params
+   */
+
+  // ---------- 社区分区（吧） ----------
+
+  /** 全部分区列表（含成员数、话题数、joined） */
+  listSections() {
+    return client.get('/community/sections');
+  },
+
+  /**
+   * 创建分区（需登录）
+   * @param {{name:string, description?:string}} payload
+   */
+  createSection(payload) {
+    return client.post('/community/sections', payload);
+  },
+
+  /** 加入 / 退出分区（切换式） */
+  toggleSectionJoin(sectionId) {
+    return client.post(`/community/sections/${sectionId}/join`);
+  },
+
+  // ---------- 社区消息提醒 ----------
+
+  /** 未读提醒数量（顶栏红点轮询用，不标记已读） */
+  unreadNotifications() {
+    return client.get('/community/notifications/unread');
+  },
+
+  /** 我的提醒列表（打开即全部标记已读） */
+  notifications() {
+    return client.get('/community/notifications');
   },
 };
 

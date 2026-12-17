@@ -1,0 +1,1087 @@
+<script setup>
+/**
+ * 社区讨论（src/views/CommunityView.vue）
+ * ------------------------------------------------------------
+ * 页面职责：
+ *   1. 公共社区（首要页面）：默认展示公共话题列表（section_id 为空）
+ *   2. 分区讨论：顶部胶囊栏切换到用户创建的分区；分区广场可创建 / 加入分区
+ *   3. 关键词搜索（命中标题或正文）
+ *   4. 发起讨论：折叠式表单，发布到当前所在分区（或公共社区）
+ *   5. 自己发的话题可在列表直接删除（二次确认）；管理员 demo 可置顶
+ *   6. 消息提醒入口：贴主收到回复 / 评论被回复时的未读红点
+ */
+import { ref, reactive, computed, onMounted, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
+import PaginationBar from '@/components/PaginationBar.vue';
+import ConfirmDialog from '@/components/ConfirmDialog.vue';
+import { communityApi } from '@/api';
+import { authStore } from '@/stores/auth';
+import { toast } from '@/stores/toast';
+
+const route = useRoute();
+const router = useRouter();
+
+const PAGE_SIZE = 8;
+
+/** 当前所在分区 id；0 表示公共社区 */
+const currentSectionId = computed(() => {
+  const value = Number(route.query.section);
+  return Number.isFinite(value) && value > 0 ? value : 0;
+});
+
+const keyword = ref(typeof route.query.keyword === 'string' ? route.query.keyword : '');
+const page = ref(Number(route.query.page) > 0 ? Number(route.query.page) : 1);
+
+const list = ref([]);
+const total = ref(0);
+const totalPages = ref(1);
+const loading = ref(false);
+const errorMessage = ref('');
+
+/** 分区列表（胶囊栏 + 当前分区信息卡） */
+const sections = ref([]);
+
+const currentSection = computed(
+  () => sections.value.find((item) => Number(item.id) === currentSectionId.value) || null
+);
+
+/** 发帖表单：默认收起，点「发起讨论」展开 */
+const formOpen = ref(false);
+const form = reactive({ title: '', content: '' });
+const submitting = ref(false);
+const titleMax = 80;
+const contentMax = 5000;
+
+/** 删除确认弹窗状态 */
+const deleteTarget = ref(null);
+const deleting = ref(false);
+
+/** 管理员（demo）：可置顶话题 */
+const isAdmin = computed(() => authStore.state.user?.username === 'demo');
+
+/** 置顶操作进行中的话题 id，防止重复点击 */
+const pinningId = ref(null);
+
+const hasFilter = computed(() => Boolean(keyword.value.trim()));
+
+function syncQuery() {
+  const query = {};
+  if (currentSectionId.value) query.section = String(currentSectionId.value);
+  if (keyword.value.trim()) query.keyword = keyword.value.trim();
+  if (page.value > 1) query.page = String(page.value);
+  router.replace({ name: 'community', query });
+}
+
+/** 拉取分区列表（刷新未读数，切换后红点即时消失） */
+async function fetchSections() {
+  try {
+    const res = await communityApi.listSections();
+    sections.value = res.data.sections;
+  } catch (error) {
+    /* 分区加载失败不影响公共话题列表 */
+  }
+}
+
+async function fetchList(resetPage = false) {
+  if (resetPage) page.value = 1;
+
+  loading.value = true;
+  errorMessage.value = '';
+  syncQuery();
+
+  try {
+    const params = {
+      keyword: keyword.value.trim(),
+      page: page.value,
+      pageSize: PAGE_SIZE,
+    };
+    if (currentSectionId.value) params.section_id = currentSectionId.value;
+
+    const res = await communityApi.list(params);
+    list.value = res.data.list;
+    total.value = res.data.total;
+    totalPages.value = res.data.totalPages;
+  } catch (error) {
+    errorMessage.value = error.message;
+    list.value = [];
+  } finally {
+    loading.value = false;
+  }
+}
+
+function handleSearch() {
+  fetchList(true);
+}
+
+function handleReset() {
+  keyword.value = '';
+  fetchList(true);
+}
+
+function handlePageChange(target) {
+  page.value = target;
+  fetchList();
+  window.scrollTo({ top: 200, behavior: 'smooth' });
+}
+
+/** 切换到某个分区；0 = 公共社区 */
+function goSection(id) {
+  const nextQuery = {};
+  if (id) nextQuery.section = String(id);
+  router.push({ name: 'community', query: nextQuery });
+}
+
+/** 加入 / 退出分区 */
+async function handleJoin(section) {
+  if (!authStore.isLoggedIn.value) {
+    toast.info('请先登录后再加入分区');
+    router.push({ name: 'login', query: { redirect: route.fullPath } });
+    return;
+  }
+  try {
+    const res = await communityApi.toggleSectionJoin(section.id);
+    toast.success(res.data.joined ? `已加入「${section.name}」` : `已退出「${section.name}」`);
+    await fetchSections();
+  } catch (error) {
+    toast.error(error.message);
+  }
+}
+
+/** 点「发起讨论」：未登录先去登录（登录后回来），已登录展开表单 */
+function toggleForm() {
+  if (!authStore.isLoggedIn.value) {
+    toast.info('请先登录后再发起讨论');
+    router.push({ name: 'login', query: { redirect: route.fullPath } });
+    return;
+  }
+  formOpen.value = !formOpen.value;
+}
+
+async function submitTopic() {
+  if (submitting.value) return;
+
+  const title = form.title.trim();
+  const content = form.content.trim();
+  if (!title) {
+    toast.error('请填写话题标题');
+    return;
+  }
+  if (!content) {
+    toast.error('请填写话题内容');
+    return;
+  }
+
+  submitting.value = true;
+  try {
+    const payload = { title, content };
+    if (currentSectionId.value) payload.section_id = currentSectionId.value;
+
+    const res = await communityApi.createTopic(payload);
+    toast.success('话题发布成功');
+    formOpen.value = false;
+    form.title = '';
+    form.content = '';
+    await fetchSections();
+    // 发布成功后跳到新话题的详情页，衔接最自然
+    router.push({ name: 'community-detail', params: { id: res.data.topic.id } });
+  } catch (error) {
+    toast.error(error.message);
+  } finally {
+    submitting.value = false;
+  }
+}
+
+function askDelete(topic) {
+  deleteTarget.value = topic;
+}
+
+/** 管理员置顶 / 取消置顶 */
+async function handlePin(topic) {
+  if (pinningId.value) return;
+  pinningId.value = topic.id;
+  try {
+    await communityApi.setPin(topic.id, !topic.is_pinned);
+    toast.success(topic.is_pinned ? '已取消置顶' : '话题已置顶');
+    fetchList();
+  } catch (error) {
+    toast.error(error.message);
+  } finally {
+    pinningId.value = null;
+  }
+}
+
+async function handleDelete() {
+  if (!deleteTarget.value) return;
+
+  deleting.value = true;
+  try {
+    await communityApi.removeTopic(deleteTarget.value.id);
+    toast.success('话题已删除');
+    deleteTarget.value = null;
+    fetchList();
+    fetchSections();
+  } catch (error) {
+    toast.error(error.message);
+  } finally {
+    deleting.value = false;
+  }
+}
+
+// 当前分区切换（胶囊 / 浏览器前进后退）→ 重新拉列表
+watch(
+  () => route.query.section,
+  () => {
+    keyword.value = typeof route.query.keyword === 'string' ? route.query.keyword : '';
+    page.value = 1;
+    fetchList();
+  }
+);
+
+onMounted(async () => {
+  await Promise.all([fetchSections(), fetchList()]);
+});
+</script>
+
+<template>
+  <div class="page">
+    <div class="container">
+      <!-- 页头 -->
+      <section class="page-head">
+        <div>
+          <h1 class="page-title">社区讨论</h1>
+        </div>
+        <div class="head-actions">
+          <router-link to="/community/sections" class="btn btn-ghost">分区广场</router-link>
+          <button class="btn btn-primary" type="button" @click="toggleForm">
+            {{ formOpen ? '收起表单' : '＋ 发起讨论' }}
+          </button>
+        </div>
+      </section>
+
+      <!-- 分区胶囊导航：公共社区始终第一，后面是我加入 / 全部分区入口 -->
+      <nav class="section-bar" aria-label="社区分区导航">
+        <button
+          class="sec-pill"
+          :class="{ 'is-active': !currentSectionId }"
+          type="button"
+          :aria-pressed="!currentSectionId"
+          @click="goSection(0)"
+        >
+          公共社区
+        </button>
+        <button
+          v-for="sec in sections"
+          :key="sec.id"
+          class="sec-pill"
+          :class="{ 'is-active': currentSectionId === Number(sec.id) }"
+          type="button"
+          :aria-pressed="currentSectionId === Number(sec.id)"
+          @click="goSection(sec.id)"
+        >
+          {{ sec.name }}
+          <span v-if="sec.joined" class="sec-joined-dot" aria-hidden="true"></span>
+        </button>
+        <router-link to="/community/sections" class="sec-more">
+          全部分区（{{ sections.length }}）→
+        </router-link>
+      </nav>
+
+      <!-- 当前分区信息卡（在分区里才显示） -->
+      <section v-if="currentSection" class="card section-banner">
+        <div class="section-banner-main">
+          <div class="section-banner-title">
+            <h2 class="section-banner-name">{{ currentSection.name }}</h2>
+            <span class="section-owner">吧主 {{ currentSection.owner_name }}</span>
+          </div>
+          <p class="section-banner-desc">
+            {{ currentSection.description || '这个分区还没有简介，来发第一帖吧' }}
+          </p>
+          <div class="section-banner-stats">
+            <span>{{ currentSection.member_count }} 位成员</span>
+            <span class="stat-dot">·</span>
+            <span>{{ currentSection.topic_count }} 个话题</span>
+          </div>
+        </div>
+        <button
+          class="btn section-join-btn"
+          :class="currentSection.joined ? 'btn-ghost' : 'btn-primary'"
+          type="button"
+          @click="handleJoin(currentSection)"
+        >
+          {{ currentSection.joined ? '已加入 · 退出' : '＋ 加入分区' }}
+        </button>
+      </section>
+
+      <!-- 发帖表单（折叠式） -->
+      <section v-if="formOpen" class="card topic-form">
+        <p class="form-scope">
+          发布到：
+          <strong v-if="currentSection"># {{ currentSection.name }}</strong>
+          <strong v-else>公共社区</strong>
+          <span class="form-scope-hint">（当前所在板块，切换上方分区可发到其他分区）</span>
+        </p>
+        <div class="field">
+          <label class="label">
+            话题标题 <span class="req">*</span>
+            <span class="char-count">{{ form.title.length }}/{{ titleMax }}</span>
+          </label>
+          <input
+            v-model="form.title"
+            class="input"
+            type="text"
+            :maxlength="titleMax"
+            placeholder="一句话说清你想讨论的问题，例如：扣子里怎么让智能体稳定调用插件？"
+          />
+        </div>
+        <div class="field">
+          <label class="label">
+            话题内容 <span class="req">*</span>
+            <span class="char-count">{{ form.content.length }}/{{ contentMax }}</span>
+          </label>
+          <textarea
+            v-model="form.content"
+            class="textarea"
+            rows="6"
+            :maxlength="contentMax"
+            placeholder="补充背景、贴出你遇到的现象或你的思路，越具体别人越好回答…（Enter 发送，Shift+Enter 换行）"
+            @keydown.enter.exact.prevent="submitTopic"
+          ></textarea>
+        </div>
+        <div class="form-actions">
+          <button
+            class="btn btn-primary"
+            type="button"
+            :disabled="submitting"
+            @click="submitTopic"
+          >
+            <span v-if="submitting" class="spinner spinner--sm"></span>
+            {{ submitting ? '发布中…' : '发布话题' }}
+          </button>
+        </div>
+      </section>
+
+      <!-- 搜索栏 -->
+      <section class="search-bar card">
+        <form class="search-box" @submit.prevent="handleSearch">
+          <span class="search-icon" aria-hidden="true">⌕</span>
+          <input
+            v-model="keyword"
+            class="search-input"
+            type="search"
+            :placeholder="
+              currentSection
+                ? `在「${currentSection.name}」中搜索话题…`
+                : '搜索公共社区的话题标题或内容…'
+            "
+            maxlength="50"
+          />
+          <button class="btn btn-primary btn-sm" type="submit">搜索</button>
+        </form>
+        <button
+          v-if="hasFilter"
+          class="btn btn-ghost btn-sm"
+          type="button"
+          @click="handleReset"
+        >
+          重置
+        </button>
+      </section>
+
+      <!-- 结果统计 -->
+      <div class="result-meta">
+        <span v-if="loading" class="row muted">
+          <span class="spinner spinner--sm"></span> 正在加载…
+        </span>
+        <span v-else class="muted">
+          共 <strong class="count">{{ total }}</strong> 个话题
+          <template v-if="currentSection"> · 分区「{{ currentSection.name }}」</template>
+          <template v-if="hasFilter">（已按关键词筛选）</template>
+        </span>
+      </div>
+
+      <!-- 错误态 -->
+      <div v-if="errorMessage && !loading" class="card error-card">
+        <p class="error-title">话题列表加载失败</p>
+        <p class="error-desc">{{ errorMessage }}</p>
+        <button class="btn btn-ghost btn-sm" type="button" @click="fetchList()">重新加载</button>
+      </div>
+
+      <!-- 加载骨架 -->
+      <div v-else-if="loading && list.length === 0" class="topic-list">
+        <div v-for="n in 4" :key="n" class="card skeleton-card">
+          <div class="skeleton" style="width: 60%; height: 20px"></div>
+          <div class="skeleton" style="width: 100%; height: 12px"></div>
+          <div class="skeleton" style="width: 80%; height: 12px"></div>
+        </div>
+      </div>
+
+      <!-- 话题列表 -->
+      <div v-else-if="list.length > 0" class="topic-list">
+        <router-link
+          v-for="topic in list"
+          :key="topic.id"
+          :to="{ name: 'community-detail', params: { id: topic.id } }"
+          class="topic-card"
+        >
+          <div class="topic-main">
+            <h3 class="topic-title">
+              <span v-if="topic.is_pinned" class="pinned-badge">置顶</span>
+              <span v-if="topic.section_name" class="topic-section-badge"># {{ topic.section_name }}</span>
+              {{ topic.title }}
+            </h3>
+            <p class="topic-summary">{{ topic.summary || '（无正文摘要）' }}</p>
+            <footer class="topic-foot">
+              <span class="topic-author">
+                <span class="topic-avatar">
+                  <img
+                    v-if="topic.author_avatar_url"
+                    class="avatar-img"
+                    :src="topic.author_avatar_url"
+                    :alt="topic.author_name"
+                  />
+                  <template v-else>{{ (topic.author_name || '?').charAt(0).toUpperCase() }}</template>
+                </span>
+                {{ topic.author_name }}
+              </span>
+              <span class="topic-meta">
+                <span :title="topic.create_time">{{ topic.create_time?.slice(0, 16) }}</span>
+                <span v-if="topic.last_reply_time" class="topic-replied">
+                  最后回复 {{ topic.last_reply_time?.slice(5, 16) }}
+                </span>
+              </span>
+            </footer>
+          </div>
+
+          <div class="topic-side">
+            <span class="reply-count" :class="{ 'reply-count--hot': topic.reply_count > 0 }">
+              {{ topic.reply_count }}
+            </span>
+            <span class="reply-label">回复</span>
+          </div>
+
+          <!-- 管理员：置顶 / 取消置顶 -->
+          <button
+            v-if="isAdmin"
+            class="topic-pin"
+            type="button"
+            :title="topic.is_pinned ? '取消置顶' : '置顶这个话题'"
+            @click.prevent.stop="handlePin(topic)"
+          >
+            <span v-if="pinningId === topic.id" class="spinner spinner--sm"></span>
+            {{ topic.is_pinned ? '取消置顶' : '置顶' }}
+          </button>
+
+          <!-- 自己的话题：列表上直接给删除入口 -->
+          <button
+            v-if="topic.is_mine"
+            class="topic-delete"
+            type="button"
+            title="删除这个话题"
+            @click.prevent.stop="askDelete(topic)"
+          >
+            删除
+          </button>
+        </router-link>
+      </div>
+
+      <!-- 空状态 -->
+      <div v-else class="card empty">
+        <div class="empty-icon">{{ hasFilter ? '⌕' : '◇' }}</div>
+        <p class="empty-title">
+          {{
+            hasFilter
+              ? '没有找到匹配的话题'
+              : currentSection
+                ? `「${currentSection.name}」还没有讨论`
+                : '公共社区还没有讨论'
+          }}
+        </p>
+        <p class="hint">
+          {{
+            hasFilter
+              ? '试试更换关键词搜索'
+              : currentSection
+                ? '来发第一帖，为这个分区开个头'
+                : '发起第一个讨论，让同学看到你的问题'
+          }}
+        </p>
+        <div class="empty-actions">
+          <button v-if="hasFilter" class="btn btn-ghost btn-sm" type="button" @click="handleReset">
+            清除搜索
+          </button>
+          <button v-else class="btn btn-primary btn-sm" type="button" @click="toggleForm">
+            ＋ 发起讨论
+          </button>
+        </div>
+      </div>
+
+      <!-- 分页 -->
+      <PaginationBar
+        :page="page"
+        :total-pages="totalPages"
+        :total="total"
+        @update:page="handlePageChange"
+      />
+    </div>
+
+    <!-- 删除话题确认弹窗 -->
+    <ConfirmDialog
+      v-model="deleteTarget"
+      title="删除话题"
+      :message="`确定删除「${deleteTarget?.title || ''}」吗？话题下的全部回复也会一并删除，操作不可恢复。`"
+      confirm-text="确认删除"
+      :loading="deleting"
+      @confirm="handleDelete"
+    />
+  </div>
+</template>
+
+<style scoped>
+.page-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 26px 0 16px;
+}
+
+.page-title {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 750;
+  letter-spacing: -0.4px;
+}
+
+.head-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+/* ---------------- 分区胶囊导航 ---------------- */
+.section-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  padding: 2px 2px 8px;
+  margin-bottom: 12px;
+  scrollbar-width: thin;
+}
+
+.sec-pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--c-border);
+  background: var(--c-surface);
+  color: var(--c-text-2);
+  font-size: 13px;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.2s ease;
+}
+
+.sec-pill:hover {
+  color: var(--c-primary-dark);
+  border-color: var(--c-primary-soft);
+  background: var(--c-primary-light);
+}
+
+.sec-pill.is-active {
+  background: var(--c-primary);
+  border-color: var(--c-primary);
+  color: #fff;
+  font-weight: 600;
+  box-shadow: 0 4px 12px rgba(79, 70, 229, 0.24);
+}
+
+.sec-joined-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #22c55e;
+  flex: none;
+}
+
+.sec-pill.is-active .sec-joined-dot {
+  background: rgba(255, 255, 255, 0.9);
+}
+
+.sec-more {
+  flex: none;
+  margin-left: auto;
+  padding: 0 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--c-primary-dark);
+  white-space: nowrap;
+}
+
+.sec-more:hover {
+  opacity: 0.75;
+}
+
+/* ---------------- 当前分区信息卡 ---------------- */
+.section-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 16px 18px;
+  margin-bottom: 16px;
+  background: linear-gradient(180deg, #fbfcff 0%, #f4f7fe 100%);
+  border-color: #dde6f6;
+}
+
+.section-banner-main {
+  min-width: 0;
+  flex: 1 1 320px;
+}
+
+.section-banner-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.section-banner-name {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 720;
+  color: var(--c-text);
+}
+
+.section-owner {
+  font-size: 12px;
+  color: var(--c-text-3);
+}
+
+.section-banner-desc {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--c-text-2);
+  line-height: 1.6;
+}
+
+.section-banner-stats {
+  margin-top: 6px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--c-text-3);
+}
+
+.stat-dot {
+  opacity: 0.6;
+}
+
+.section-join-btn {
+  flex: none;
+  height: 36px;
+  padding: 0 16px;
+  font-size: 13px;
+}
+
+/* ---------------- 发帖表单 ---------------- */
+.topic-form {
+  padding: 18px 20px;
+  margin-bottom: 18px;
+}
+
+.form-scope {
+  margin: 0 0 12px;
+  font-size: 13px;
+  color: var(--c-text-2);
+}
+
+.form-scope strong {
+  color: var(--c-primary-dark);
+}
+
+.form-scope-hint {
+  margin-left: 4px;
+  font-size: 12px;
+  color: var(--c-text-3);
+}
+
+.char-count {
+  float: right;
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--c-text-3);
+}
+
+.form-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* ---------------- 搜索栏 ---------------- */
+.search-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  margin-bottom: 18px;
+}
+
+.search-box {
+  flex: 1 1 320px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 4px 4px 12px;
+  border: 1px solid var(--c-border-strong);
+  border-radius: 10px;
+  background: var(--c-surface);
+  transition: all var(--transition);
+}
+
+.search-box:focus-within {
+  border-color: var(--c-primary);
+  box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.1);
+}
+
+.search-icon {
+  color: var(--c-text-3);
+  font-size: 17px;
+  line-height: 1;
+}
+
+.search-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-family: inherit;
+  font-size: 14px;
+  color: var(--c-text);
+  padding: 6px 0;
+}
+
+.search-input::placeholder {
+  color: #a9aec0;
+}
+
+.search-input::-webkit-search-cancel-button {
+  appearance: none;
+}
+
+/* ---------------- 结果统计 ---------------- */
+.result-meta {
+  margin-bottom: 14px;
+  font-size: 13px;
+}
+
+.count {
+  color: var(--c-primary);
+  font-size: 15px;
+}
+
+.muted {
+  color: var(--c-text-3);
+}
+
+/* ---------------- 话题列表 ---------------- */
+.topic-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.topic-card {
+  position: relative;
+  display: flex;
+  gap: 16px;
+  align-items: stretch;
+  padding: 16px 18px;
+  background: var(--c-surface);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  color: inherit;
+  transition: transform var(--transition), box-shadow var(--transition),
+    border-color var(--transition);
+}
+
+.topic-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--c-primary-soft);
+  box-shadow: 0 10px 24px rgba(24, 30, 55, 0.08);
+}
+
+.topic-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.topic-title {
+  margin: 0 0 6px;
+  font-size: 15.5px;
+  font-weight: 650;
+  line-height: 1.45;
+  color: var(--c-text);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* 管理员置顶徽章 */
+.pinned-badge {
+  display: inline-block;
+  padding: 1px 7px;
+  margin-right: 6px;
+  border-radius: 4px;
+  background: var(--c-primary);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  vertical-align: 2px;
+}
+
+/* 分区徽章：低饱和蓝灰，区别于置顶 */
+.topic-section-badge {
+  display: inline-block;
+  padding: 1px 7px;
+  margin-right: 6px;
+  border-radius: 4px;
+  background: #eef3fb;
+  border: 1px solid #dbe5f6;
+  color: #3a5a9b;
+  font-size: 11px;
+  font-weight: 600;
+  vertical-align: 1px;
+}
+
+/* 管理员置顶按钮：悬停卡片右上角出现（与删除按钮同排左侧） */
+.topic-pin {
+  position: absolute;
+  top: 10px;
+  right: 62px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--c-primary-soft);
+  background: var(--c-primary-light);
+  font-size: 11.5px;
+  color: var(--c-primary-dark);
+  cursor: pointer;
+  opacity: 0;
+  transition: all var(--transition);
+}
+
+.topic-card:hover .topic-pin {
+  opacity: 1;
+}
+
+.topic-pin:hover {
+  background: var(--c-primary-soft);
+}
+
+/* 触屏设备没有 hover：直接常显 */
+@media (hover: none) {
+  .topic-pin {
+    opacity: 1;
+  }
+}
+
+.topic-summary {
+  margin: 0 0 10px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--c-text-2);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.topic-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--c-text-3);
+}
+
+.topic-author {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.topic-avatar {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 10px;
+  font-weight: 700;
+  color: #fff;
+  background: linear-gradient(135deg, #a5b4fc, #6366f1);
+  flex: none;
+  overflow: hidden;
+}
+
+.avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.topic-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.topic-replied {
+  color: var(--c-primary-dark);
+}
+
+/* 右侧回复数徽章 */
+.topic-side {
+  flex: none;
+  width: 52px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  border-left: 1px dashed var(--c-border);
+  padding-left: 14px;
+}
+
+.reply-count {
+  font-size: 17px;
+  font-weight: 750;
+  color: var(--c-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.reply-count--hot {
+  color: var(--c-primary);
+}
+
+.reply-label {
+  font-size: 11px;
+  color: var(--c-text-3);
+}
+
+/* 自己话题的删除按钮（悬停卡片右上角出现） */
+.topic-delete {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--c-border);
+  background: var(--c-surface);
+  font-size: 11.5px;
+  color: var(--c-text-3);
+  cursor: pointer;
+  opacity: 0;
+  transition: all var(--transition);
+}
+
+.topic-card:hover .topic-delete {
+  opacity: 1;
+}
+
+.topic-delete:hover {
+  color: #dc2626;
+  border-color: rgba(220, 38, 38, 0.35);
+  background: rgba(220, 38, 38, 0.06);
+}
+
+/* 触屏设备没有 hover：直接常显删除按钮 */
+@media (hover: none) {
+  .topic-delete {
+    opacity: 1;
+  }
+}
+
+.empty-actions {
+  margin-top: 16px;
+  display: flex;
+  justify-content: center;
+}
+
+/* ---------------- 骨架 / 错误 ---------------- */
+.skeleton-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px 20px;
+  min-height: 110px;
+}
+
+.error-card {
+  padding: 28px;
+  text-align: center;
+  border-color: #fecdd3;
+  background: #fff5f6;
+}
+
+.error-title {
+  font-weight: 700;
+  color: #9f1239;
+}
+
+.error-desc {
+  margin: 6px 0 14px;
+  font-size: 13px;
+  color: var(--c-text-2);
+}
+
+@media (max-width: 640px) {
+  .page-head {
+    padding-top: 18px;
+  }
+
+  .page-title {
+    font-size: 22px;
+  }
+
+  .head-actions {
+    width: 100%;
+  }
+
+  .head-actions .btn {
+    height: 36px;
+    padding: 0 12px;
+    font-size: 13px;
+  }
+
+  .sec-more {
+    margin-left: 0;
+  }
+
+  .topic-side {
+    width: 44px;
+    padding-left: 10px;
+  }
+
+  .reply-count {
+    font-size: 15px;
+  }
+}
+</style>

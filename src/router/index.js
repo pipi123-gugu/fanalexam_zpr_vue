@@ -22,6 +22,13 @@ const routes = [
     meta: { title: '提示词广场' },
   },
   {
+    // 分类浏览页：首页大卡片点进来后落到这里（分类名在路径里，可分享直达）
+    path: '/category/:name',
+    name: 'category',
+    component: () => import('@/views/CategoryView.vue'),
+    meta: { title: '分类浏览' },
+  },
+  {
     path: '/login',
     name: 'login',
     component: () => import('@/views/LoginView.vue'),
@@ -53,6 +60,32 @@ const routes = [
     meta: { title: '提示词详情' },
   },
   {
+    // 社区讨论：公共话题列表，游客可浏览
+    path: '/community',
+    name: 'community',
+    component: () => import('@/views/CommunityView.vue'),
+    meta: { title: '社区讨论' },
+  },
+  {
+    // 分区广场：所有用户创建的分区（吧），必须在 /community/:id 之前，否则会被当成话题 id
+    path: '/community/sections',
+    name: 'community-sections',
+    component: () => import('@/views/CommunitySectionsView.vue'),
+    meta: { title: '分区广场' },
+  },
+  {
+    // 兼容旧地址：社区提醒已合并进统一的消息提醒页
+    path: '/community/notifications',
+    redirect: { name: 'notifications', query: { tab: 'community' } },
+  },
+  {
+    // 社区话题详情：楼层回复，发帖/回复需要登录（后端 401 兜底）
+    path: '/community/:id',
+    name: 'community-detail',
+    component: () => import('@/views/CommunityDetailView.vue'),
+    meta: { title: '话题详情' },
+  },
+  {
     // 个人主页：发布的提示词 / 我的收藏 / 关注的人
     path: '/users/:id',
     name: 'profile',
@@ -74,11 +107,16 @@ const routes = [
     meta: { title: '我的收藏', requiresAuth: true },
   },
   {
-    // 我的留言：别人在我发布的提示词下留的评论
+    // 消息提醒：合并「提示词留言」与「社区回复」的统一入口
+    path: '/notifications',
+    name: 'notifications',
+    component: () => import('@/views/NotificationCenterView.vue'),
+    meta: { title: '消息提醒', requiresAuth: true },
+  },
+  {
+    // 兼容旧地址：原来的「我的留言」并入消息提醒的提示词留言分类
     path: '/me/comments',
-    name: 'my-comments',
-    component: () => import('@/views/MyCommentsView.vue'),
-    meta: { title: '我的留言', requiresAuth: true },
+    redirect: { name: 'notifications', query: { tab: 'prompt' } },
   },
   {
     // 私信：peerId 可选，不带参数是会话列表，带参数直接打开某个会话

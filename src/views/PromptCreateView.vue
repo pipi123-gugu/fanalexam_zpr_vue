@@ -36,9 +36,12 @@ const form = ref({
   isPublic: 1,
 });
 
-// 下拉选项（与后端白名单一致，后端 /prompts/options 也能取，这里用默认值避免首屏空白）
-const categories = ['RAG 知识库', '智能体', '代码提示词', '文本创作', '数据分析'];
-const platforms = ['扣子', '腾讯元器', '通用大模型'];
+// 分类下拉选项从后端白名单接口动态获取（保证与后端校验永远一致）
+const categories = ref([]);
+
+// 平台字段已从界面下线（广场不再按平台筛选），但仍随表单提交默认值，
+// 兼容数据库 NOT NULL 约束与历史数据
+const DEFAULT_PLATFORM = '通用大模型';
 
 const submitting = ref(false);
 const errorMessage = ref('');
@@ -170,7 +173,8 @@ async function handleSubmit() {
       content: form.value.content,
       note: form.value.note,
       imageUrl: imageUrl.value,
-      platform: form.value.platform,
+      // 平台已不在界面选择：发布走默认值，编辑保留原值
+      platform: isEdit.value ? form.value.platform : DEFAULT_PLATFORM,
       isPublic: form.value.isPublic,
     };
 
@@ -217,7 +221,16 @@ async function loadPromptForEdit() {
   }
 }
 
-onMounted(loadPromptForEdit);
+onMounted(async () => {
+  // 动态拉取分类白名单（同步后端最新分类体系），失败则用空列表兜底
+  try {
+    const res = await promptApi.options();
+    categories.value = res.data.categories;
+  } catch (error) {
+    /* 静默失败：保留空列表 */
+  }
+  loadPromptForEdit();
+});
 </script>
 
 <template>
@@ -258,26 +271,14 @@ onMounted(loadPromptForEdit);
           <span class="hint">{{ form.title.length }} / 100</span>
         </div>
 
-        <!-- 分类 + 平台 -->
-        <div class="grid-2">
-          <div class="field">
-            <label class="label" for="f-category">
-              分类<span class="req">*</span>
-            </label>
-            <select id="f-category" v-model="form.category" class="select">
-              <option v-for="item in categories" :key="item" :value="item">{{ item }}</option>
-            </select>
-          </div>
-
-          <div class="field">
-            <label class="label" for="f-platform">
-              适配平台<span class="req">*</span>
-            </label>
-            <select id="f-platform" v-model="form.platform" class="select">
-              <option v-for="item in platforms" :key="item" :value="item">{{ item }}</option>
-            </select>
-            <span class="hint">平台仅作标签，用于列表页筛选，不会调用任何平台接口</span>
-          </div>
+        <!-- 分类（平台字段已下线，不再展示） -->
+        <div class="field">
+          <label class="label" for="f-category">
+            分类<span class="req">*</span>
+          </label>
+          <select id="f-category" v-model="form.category" class="select">
+            <option v-for="item in categories" :key="item" :value="item">{{ item }}</option>
+          </select>
         </div>
 
         <!-- 正文 -->

@@ -46,7 +46,6 @@ const hasVariables = computed(() => /\{\{\s*[^{}]+\s*\}\}/.test(props.prompt.sum
     <!-- 标签行 -->
     <div class="p-card-tags">
       <span class="tag tag--category">{{ prompt.category }}</span>
-      <span class="tag tag--platform">{{ prompt.platform }}</span>
       <span v-if="!prompt.is_public" class="tag tag--private">私有</span>
       <span v-if="hasVariables" class="tag tag--muted">含变量</span>
     </div>
