@@ -8,8 +8,9 @@
  *   3. 登录用户可以自行加入 / 退出分区
  *   4. 点「进入分区」回到 /community?section=id 查看该分区下的话题
  */
-import { ref, reactive, onMounted } from 'vue';
+import { ref, reactive, computed, onMounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import ConfirmDialog from '@/components/ConfirmDialog.vue';
 import { communityApi } from '@/api';
 import { authStore } from '@/stores/auth';
 import { toast } from '@/stores/toast';
@@ -30,6 +31,13 @@ const descMax = 100;
 
 /** 正在加入 / 退出的分区 id，防止重复点击 */
 const joiningId = ref(null);
+
+/** 管理员（demo）：可解散任意分区 */
+const isAdmin = computed(() => authStore.state.user?.username === 'demo');
+
+/** 解散分区确认弹窗 */
+const deleteTarget = ref(null);
+const deleting = ref(false);
 
 async function fetchSections() {
   loading.value = true;
@@ -100,6 +108,26 @@ async function handleJoin(section) {
     toast.error(error.message);
   } finally {
     joiningId.value = null;
+  }
+}
+
+function askDelete(section) {
+  deleteTarget.value = section;
+}
+
+/** 确认解散：仅吧主或管理员，成功后刷新列表并提示已通知成员 */
+async function confirmDelete() {
+  if (!deleteTarget.value || deleting.value) return;
+  deleting.value = true;
+  try {
+    const res = await communityApi.removeSection(deleteTarget.value.id);
+    toast.success(res.message || '分区已解散，已通知全体成员');
+    deleteTarget.value = null;
+    await fetchSections();
+  } catch (error) {
+    toast.error(error.message);
+  } finally {
+    deleting.value = false;
   }
 }
 
@@ -212,6 +240,15 @@ onMounted(fetchSections);
               <span v-if="joiningId === sec.id" class="spinner spinner--sm"></span>
               {{ sec.joined ? '已加入 · 退出' : '＋ 加入' }}
             </button>
+            <button
+              v-if="sec.is_owner || isAdmin"
+              class="btn btn-danger btn-sm sec-delete"
+              type="button"
+              title="解散分区将通知全体成员"
+              @click="askDelete(sec)"
+            >
+              解散
+            </button>
           </div>
         </article>
       </div>
@@ -228,6 +265,16 @@ onMounted(fetchSections);
         </div>
       </div>
     </div>
+
+    <!-- 解散分区确认弹窗 -->
+    <ConfirmDialog
+      v-model="deleteTarget"
+      title="解散分区"
+      :message="`确定解散「${deleteTarget?.name || ''}」吗？分区话题将移回公共社区，并通知全体成员，操作不可恢复。`"
+      confirm-text="确认解散"
+      :loading="deleting"
+      @confirm="confirmDelete"
+    />
   </div>
 </template>
 

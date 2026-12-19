@@ -35,6 +35,7 @@ const activeTab = ref('prompts');
 const prompts = ref({ list: [], total: 0, page: 1, totalPages: 1, loaded: false, loading: false });
 const collections = ref({ list: [], total: 0, page: 1, totalPages: 1, loaded: false, loading: false });
 const following = ref({ list: [], loaded: false, loading: false });
+const joinedSections = ref({ list: [], loaded: false, loading: false });
 
 const followingId = computed(() => route.params.id);
 
@@ -138,6 +139,7 @@ async function saveProfile() {
 const tabs = computed(() => {
   const base = [{ key: 'prompts', label: isSelf.value ? '我发布的' : 'TA 发布的' }];
   if (isSelf.value) base.push({ key: 'collections', label: '我的收藏' });
+  base.push({ key: 'sections', label: isSelf.value ? '我加入的社区' : 'TA 加入的社区' });
   base.push({ key: 'following', label: isSelf.value ? '我关注的' : 'TA 关注的' });
   return base;
 });
@@ -213,6 +215,18 @@ async function fetchCollections(page = 1) {
   }
 }
 
+/** 加载我加入的社区 */
+async function fetchJoinedSections() {
+  joinedSections.value.loading = true;
+  try {
+    const res = await userApi.listJoinedSections(followingId.value);
+    joinedSections.value = { list: res.data.list, loaded: true, loading: false };
+  } catch (error) {
+    joinedSections.value.loading = false;
+    toast.error(error.message);
+  }
+}
+
 /** 加载关注列表 */
 async function fetchFollowing() {
   following.value.loading = true;
@@ -232,6 +246,7 @@ async function switchTab(key) {
   activeTab.value = key;
   if (key === 'prompts' && !prompts.value.loaded) await fetchPrompts(1);
   if (key === 'collections' && !collections.value.loaded) await fetchCollections(1);
+  if (key === 'sections' && !joinedSections.value.loaded) await fetchJoinedSections();
   if (key === 'following' && !following.value.loaded) await fetchFollowing();
 }
 
@@ -272,6 +287,7 @@ async function init() {
   prompts.value = { list: [], total: 0, page: 1, totalPages: 1, loaded: false, loading: false };
   collections.value = { list: [], total: 0, page: 1, totalPages: 1, loaded: false, loading: false };
   following.value = { list: [], loaded: false, loading: false };
+  joinedSections.value = { list: [], loaded: false, loading: false };
 
   await fetchProfile();
   if (profile.value) await fetchPrompts(1);
@@ -391,6 +407,7 @@ watch(() => route.params.id, (next, prev) => {
             <!-- 未加载时先显示头部统计里的数字，避免出现「收藏 0」但统计是 11 的矛盾 -->
             <span v-if="tab.key === 'prompts'" class="tab-count">{{ prompts.loaded ? prompts.total : profile.stats.prompt_count }}</span>
             <span v-else-if="tab.key === 'collections'" class="tab-count">{{ collections.loaded ? collections.total : profile.stats.collection_count }}</span>
+            <span v-else-if="tab.key === 'sections'" class="tab-count">{{ joinedSections.list.length }}</span>
             <span v-else-if="tab.key === 'following'" class="tab-count">{{ following.loaded ? following.list.length : profile.stats.following_count }}</span>
           </button>
         </div>
@@ -457,7 +474,41 @@ watch(() => route.params.id, (next, prev) => {
           />
         </div>
 
-        <!-- Tab 3：关注的人 -->
+        <!-- Tab 3：加入的社区 -->
+        <div v-show="activeTab === 'sections'">
+          <div v-if="joinedSections.loading" class="card card--pad loading-card">
+            <span class="spinner spinner--sm"></span><span class="muted">加载中…</span>
+          </div>
+
+          <div v-else-if="joinedSections.list.length" class="user-grid">
+            <router-link
+              v-for="sec in joinedSections.list"
+              :key="sec.id"
+              :to="{ name: 'community', query: { section: String(sec.id) } }"
+              class="user-cell"
+            >
+              <span class="user-avatar section-avatar">#</span>
+              <span class="user-info">
+                <strong>{{ sec.name }}</strong>
+                <small>{{ sec.member_count }} 位成员 · {{ sec.topic_count }} 个话题 · 吧主 {{ sec.owner_name }}</small>
+              </span>
+              <span class="user-arrow">→</span>
+            </router-link>
+          </div>
+
+          <div v-else class="card empty">
+            <div class="empty-icon">◇</div>
+            <p class="empty-title">{{ isSelf ? '你还没有加入任何社区' : 'TA 还没有加入任何社区' }}</p>
+            <p class="hint">{{ isSelf ? '去分区广场看看，加入感兴趣的社区吧' : '' }}</p>
+            <div v-if="isSelf" class="empty-actions">
+              <router-link :to="{ name: 'community-sections' }" class="btn btn-primary btn-sm">
+                去分区广场
+              </router-link>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 4：关注的人 -->
         <div v-show="activeTab === 'following'">
           <div v-if="following.loading" class="card card--pad loading-card">
             <span class="spinner spinner--sm"></span><span class="muted">加载中…</span>
@@ -836,6 +887,10 @@ watch(() => route.params.id, (next, prev) => {
   font-weight: 700;
   background: linear-gradient(135deg, #a5b4fc, #6366f1);
   overflow: hidden;
+}
+
+.section-avatar {
+  background: linear-gradient(135deg, #93c5fd, #3b6be8);
 }
 
 .user-info {

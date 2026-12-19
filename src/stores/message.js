@@ -11,7 +11,7 @@
  */
 
 import { ref } from 'vue';
-import { messageApi, commentApi, communityApi } from '@/api';
+import { messageApi, commentApi, communityApi, adminApi } from '@/api';
 import { authStore } from './auth';
 
 /** 未读私信总数（顶栏「私信」红点） */
@@ -22,6 +22,9 @@ const commentUnread = ref(0);
 
 /** 社区未读提醒数（顶栏「社区讨论」红点：贴主收到回复 / 评论被回复） */
 const communityUnread = ref(0);
+
+/** 管理员通知未读数（顶栏「消息提醒」红点汇总） */
+const adminUnread = ref(0);
 
 let timer = null;
 
@@ -67,9 +70,28 @@ async function refreshCommunityUnread() {
   }
 }
 
-/** 主动刷新一次全部未读数（消息 + 留言 + 社区提醒） */
+/** 刷新管理员通知未读数，失败静默 */
+async function refreshAdminUnread() {
+  if (!authStore.isLoggedIn.value) {
+    adminUnread.value = 0;
+    return;
+  }
+  try {
+    const res = await adminApi.unreadCount();
+    adminUnread.value = Number(res.data.unread || 0);
+  } catch (error) {
+    /* 静默失败 */
+  }
+}
+
+/** 主动刷新一次全部未读数（消息 + 留言 + 社区提醒 + 管理员通知） */
 async function refresh() {
-  await Promise.all([refreshMessageUnread(), refreshCommentUnread(), refreshCommunityUnread()]);
+  await Promise.all([
+    refreshMessageUnread(),
+    refreshCommentUnread(),
+    refreshCommunityUnread(),
+    refreshAdminUnread(),
+  ]);
 }
 
 /** 开始轮询（登录后调用，重复调用会先清掉旧定时器） */
@@ -93,15 +115,18 @@ function reset() {
   unread.value = 0;
   commentUnread.value = 0;
   communityUnread.value = 0;
+  adminUnread.value = 0;
 }
 
 export const messageStore = {
   unread,
   commentUnread,
   communityUnread,
+  adminUnread,
   refresh,
   refreshCommentUnread,
   refreshCommunityUnread,
+  refreshAdminUnread,
   start,
   stopTimer,
   reset,

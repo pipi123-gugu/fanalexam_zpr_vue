@@ -11,6 +11,8 @@
 import { ref, reactive, computed, onMounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import ConfirmDialog from '@/components/ConfirmDialog.vue';
+import ImageUploader from '@/components/ImageUploader.vue';
+import ImageLightbox from '@/components/ImageLightbox.vue';
 import { communityApi } from '@/api';
 import { authStore } from '@/stores/auth';
 import { toast } from '@/stores/toast';
@@ -28,7 +30,7 @@ const loading = ref(false);
 const errorMessage = ref('');
 
 /** 回复表单：replyTo 为 null 时直接回复话题，否则回复某楼层 */
-const replyForm = reactive({ content: '' });
+const replyForm = reactive({ content: '', imageUrls: [] });
 const replyTo = ref(null);
 const submitting = ref(false);
 
@@ -69,6 +71,16 @@ async function handlePin() {
 }
 
 const avatarText = (name) => (name || '?').charAt(0).toUpperCase();
+
+/** 灯箱：按「图组」打开——话题配图为一组，每条回复配图各为一组，避免跨楼层乱切 */
+const lightboxIndex = ref(-1);
+const lightboxImages = ref([]);
+function openLightbox(urls, index = 0) {
+  const arr = Array.isArray(urls) ? urls.filter(Boolean) : (urls ? [urls] : []);
+  if (!arr.length) return;
+  lightboxImages.value = arr;
+  lightboxIndex.value = index;
+}
 
 async function fetchDetail() {
   loading.value = true;
@@ -115,10 +127,12 @@ async function submitReply() {
     await communityApi.createReply(
       topicId.value,
       content,
-      replyTo.value ? replyTo.value.id : null
+      replyTo.value ? replyTo.value.id : null,
+      [...replyForm.imageUrls]
     );
     toast.success('回复成功');
     replyForm.content = '';
+    replyForm.imageUrls = [];
     replyTo.value = null;
     // 重新拉取，保证楼层顺序与计数和后端一致
     fetchDetail();
@@ -252,6 +266,17 @@ onMounted(() => {
           </header>
 
           <div class="topic-content">{{ topic.content }}</div>
+          <div v-if="topic.image_urls && topic.image_urls.length" class="topic-images">
+            <img
+              v-for="(img, imgIdx) in topic.image_urls"
+              :key="imgIdx"
+              class="topic-image zoomable"
+              :src="img"
+              alt="话题配图，点击放大"
+              title="点击放大查看 / 下载"
+              @click="openLightbox(topic.image_urls, imgIdx)"
+            />
+          </div>
         </article>
 
         <!-- 回复区 -->
@@ -305,6 +330,17 @@ onMounted(() => {
               </div>
 
               <p class="reply-content">{{ node.content }}</p>
+              <div v-if="node.image_urls && node.image_urls.length" class="reply-images">
+                <img
+                  v-for="(img, imgIdx) in node.image_urls"
+                  :key="imgIdx"
+                  class="reply-image zoomable"
+                  :src="img"
+                  alt="回复配图，点击放大"
+                  title="点击放大查看 / 下载"
+                  @click="openLightbox(node.image_urls, imgIdx)"
+                />
+              </div>
 
               <!-- 该楼层下的回复（统一挂在顶层，最多两层展示） -->
               <div v-if="node.replies.length > 0" class="reply-children">
@@ -347,6 +383,17 @@ onMounted(() => {
                     </span>
                   </div>
                   <p class="reply-content">{{ child.content }}</p>
+                  <div v-if="child.image_urls && child.image_urls.length" class="reply-images">
+                    <img
+                      v-for="(img, imgIdx) in child.image_urls"
+                      :key="imgIdx"
+                      class="reply-image reply-image--sm zoomable"
+                      :src="img"
+                      alt="回复配图，点击放大"
+                      title="点击放大查看 / 下载"
+                      @click="openLightbox(child.image_urls, imgIdx)"
+                    />
+                  </div>
                 </div>
               </div>
             </div>
@@ -370,17 +417,22 @@ onMounted(() => {
               placeholder="友善发言，理性讨论…（Enter 发送，Shift+Enter 换行）"
               @keydown.enter.exact.prevent="submitReply"
             ></textarea>
-            <div class="reply-form-foot">
-              <span class="char-hint">{{ replyForm.content.length }}/{{ replyMax }}</span>
-              <button
-                class="btn btn-primary btn-sm"
-                type="button"
-                :disabled="submitting"
-                @click="submitReply"
-              >
-                <span v-if="submitting" class="spinner spinner--sm"></span>
-                {{ submitting ? '发布中…' : '发表回复' }}
-              </button>
+            <div class="reply-form-bar">
+              <div class="reply-upload">
+                <ImageUploader v-model="replyForm.imageUrls" />
+              </div>
+              <div class="reply-form-foot">
+                <span class="char-hint">{{ replyForm.content.length }}/{{ replyMax }}</span>
+                <button
+                  class="btn btn-primary btn-sm"
+                  type="button"
+                  :disabled="submitting"
+                  @click="submitReply"
+                >
+                  <span v-if="submitting" class="spinner spinner--sm"></span>
+                  {{ submitting ? '发布中…' : '发表回复' }}
+                </button>
+              </div>
             </div>
           </template>
 
@@ -409,6 +461,9 @@ onMounted(() => {
       :loading="deleting"
       @confirm="handleDelete"
     />
+
+    <!-- 图片放大灯箱 -->
+    <ImageLightbox v-model="lightboxIndex" :images="lightboxImages" />
   </div>
 </template>
 
@@ -567,6 +622,52 @@ onMounted(() => {
   color: var(--c-text);
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.topic-images,
+.reply-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.topic-image,
+.reply-image {
+  /* 1:1 正方形缩略图，cover 裁切；点击灯箱看原图比例 */
+  display: block;
+  width: 120px;
+  height: 120px;
+  margin-top: 0;
+  border-radius: 12px;
+  border: 1px solid #e3e8f4;
+  object-fit: cover;
+}
+
+.reply-image {
+  width: 96px;
+  height: 96px;
+  border-radius: 10px;
+}
+
+.reply-image--sm {
+  width: 72px;
+  height: 72px;
+}
+
+/* 配图可点击放大 */
+.zoomable {
+  cursor: zoom-in;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.zoomable:hover {
+  border-color: #b9cdf5;
+  box-shadow: 0 4px 16px rgba(30, 58, 138, 0.1);
+}
+
+.reply-upload {
+  margin: 10px 0 12px;
 }
 
 /* ---------------- 回复区 ---------------- */
@@ -730,12 +831,26 @@ onMounted(() => {
   white-space: nowrap;
 }
 
-.reply-form-foot {
-  margin-top: 10px;
+/* 上传图片 与 发表回复 同一行横向对齐 */
+.reply-form-bar {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: space-between;
   gap: 12px;
+  margin-top: 8px;
+}
+
+.reply-upload {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.reply-form-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
 }
 
 .char-hint {

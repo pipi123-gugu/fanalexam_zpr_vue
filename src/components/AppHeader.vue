@@ -30,10 +30,13 @@ const avatarText = computed(() => (authStore.nickname.value || '?').charAt(0).to
 
 // 红点数字：超过 99 显示 99+，避免徽标被撑得很长
 const badgeText = computed(() => (messageStore.unread.value > 99 ? '99+' : messageStore.unread.value));
-const notifyBadgeText = computed(() => {
-  const total = messageStore.commentUnread.value + messageStore.communityUnread.value;
-  return total > 99 ? '99+' : total;
-});
+const notifyTotal = computed(
+  () =>
+    messageStore.commentUnread.value +
+    messageStore.communityUnread.value +
+    messageStore.adminUnread.value
+);
+const notifyBadgeText = computed(() => (notifyTotal.value > 99 ? '99+' : notifyTotal.value));
 
 // 移动端抽屉开关
 const menuOpen = ref(false);
@@ -164,7 +167,7 @@ watch(
           <span
             v-if="
               item.badge === 'notify' &&
-              messageStore.commentUnread.value + messageStore.communityUnread.value > 0
+              notifyTotal > 0
             "
             class="nav-badge"
           >{{ notifyBadgeText }}</span>
@@ -214,10 +217,7 @@ watch(
         </span>
         <span
           v-if="
-            messageStore.unread.value +
-              messageStore.commentUnread.value +
-              messageStore.communityUnread.value >
-            0
+            messageStore.unread.value + notifyTotal > 0
           "
           class="toggle-dot"
         ></span>
@@ -257,7 +257,7 @@ watch(
             >
               消息提醒
               <span
-                v-if="messageStore.commentUnread.value + messageStore.communityUnread.value > 0"
+                v-if="notifyTotal > 0"
                 class="nav-badge"
               >{{ notifyBadgeText }}</span>
             </router-link>

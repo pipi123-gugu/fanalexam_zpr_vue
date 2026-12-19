@@ -163,6 +163,11 @@ export const userApi = {
     return client.get(`/users/${userId}/following`);
   },
 
+  /** TA 加入的社区（公开） */
+  listJoinedSections(userId) {
+    return client.get(`/users/${userId}/sections`);
+  },
+
   /** 关注 / 取消关注 */
   toggleFollow(userId) {
     return client.post(`/users/${userId}/follow`);
@@ -245,10 +250,12 @@ export const communityApi = {
    * @param {number} topicId 话题 id
    * @param {string} content 内容
    * @param {number|null} [parentId] 回复的楼层 id；不传表示直接回复话题
+   * @param {string[]} [imageUrls] 配图地址数组（最多 9 张，仅 jpg/png）
    */
-  createReply(topicId, content, parentId = null) {
+  createReply(topicId, content, parentId = null, imageUrls = []) {
     const payload = { content };
     if (parentId) payload.parent_id = parentId;
+    if (imageUrls && imageUrls.length) payload.image_urls = imageUrls;
     return client.post(`/community/topics/${topicId}/replies`, payload);
   },
 
@@ -285,6 +292,11 @@ export const communityApi = {
     return client.post(`/community/sections/${sectionId}/join`);
   },
 
+  /** 解散分区（仅吧主或管理员 demo） */
+  removeSection(sectionId) {
+    return client.delete(`/community/sections/${sectionId}`);
+  },
+
   // ---------- 社区消息提醒 ----------
 
   /** 未读提醒数量（顶栏红点轮询用，不标记已读） */
@@ -295,6 +307,41 @@ export const communityApi = {
   /** 我的提醒列表（打开即全部标记已读） */
   notifications() {
     return client.get('/community/notifications');
+  },
+};
+
+/** 管理员全员通知 */
+export const adminApi = {
+  /** 我的通知列表（打开即标记已读） */
+  list() {
+    return client.get('/admin/notifications');
+  },
+
+  /** 未读条数（顶栏红点用） */
+  unreadCount() {
+    return client.get('/admin/notifications/unread');
+  },
+
+  /**
+   * 发布全员通知（仅管理员 demo）
+   * @param {{title:string, content:string}} payload
+   */
+  publish(payload) {
+    return client.post('/admin/notifications', payload);
+  },
+
+  /**
+   * 编辑全员通知（仅管理员 demo）
+   * @param {number} id 通知 id
+   * @param {{title:string, content:string}} payload
+   */
+  update(id, payload) {
+    return client.put(`/admin/notifications/${id}`, payload);
+  },
+
+  /** 删除全员通知（仅管理员 demo） */
+  remove(id) {
+    return client.delete(`/admin/notifications/${id}`);
   },
 };
 

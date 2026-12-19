@@ -567,6 +567,8 @@ onMounted(async () => {
 }
 
 .cat-card {
+  position: relative;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -616,14 +618,45 @@ onMounted(async () => {
   letter-spacing: 0.1px;
 }
 
+/* 分类描述：默认收起，悬停时由下往上浮现；浅灰模糊渐变融进整张卡片 */
 .cat-desc {
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--c-text-3);
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  /* 只占卡片下半部，避开图标与分类名，保证标题始终清晰 */
+  padding: 10px 16px 14px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: #55606f;
+  background: linear-gradient(
+    180deg,
+    rgba(247, 248, 250, 0) 0%,
+    rgba(245, 246, 248, 0.92) 38%,
+    #eef0f3 100%
+  );
+  -webkit-backdrop-filter: blur(7px);
+  backdrop-filter: blur(7px);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  transform: translateY(100%);
+  opacity: 0;
+  pointer-events: none;
+  transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.26s ease;
+}
+
+.cat-card:hover .cat-desc,
+.cat-card:focus-visible .cat-desc {
+  transform: translateY(0);
+  opacity: 1;
+}
+
+/* 描述展开时盖住底部条数/进入行，避免重叠透出 */
+.cat-card:hover .cat-foot,
+.cat-card:focus-visible .cat-foot {
+  opacity: 0;
 }
 
 .cat-foot {
@@ -634,6 +667,7 @@ onMounted(async () => {
   width: 100%;
   margin-top: auto;
   padding-top: 4px;
+  transition: opacity 0.18s ease;
 }
 
 .cat-count {

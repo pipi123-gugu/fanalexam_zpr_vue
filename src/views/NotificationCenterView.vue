@@ -13,12 +13,14 @@
  *   GET /api/community/notifications  社区提醒（打开即标记已读）
  * 打开后同步刷新顶栏红点。
  */
-import { ref, computed, onMounted } from 'vue';
+import { ref, reactive, computed, onMounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { commentApi, communityApi } from '@/api';
+import { commentApi, communityApi, adminApi } from '@/api';
 import { authStore } from '@/stores/auth';
+import { toast } from '@/stores/toast';
 import { messageStore } from '@/stores/message';
 import { formatFromNow } from '@/utils/format';
+import ConfirmDialog from '@/components/ConfirmDialog.vue';
 
 const route = useRoute();
 const router = useRouter();
@@ -27,9 +29,10 @@ const TABS = [
   { key: 'all', label: '全部' },
   { key: 'prompt', label: '提示词留言' },
   { key: 'community', label: '社区回复' },
+  { key: 'admin', label: '管理员通知' },
 ];
 
-const initialTab = ['all', 'prompt', 'community'].includes(route.query.tab)
+const initialTab = ['all', 'prompt', 'community', 'admin'].includes(route.query.tab)
   ? route.query.tab
   : 'all';
 const activeTab = ref(initialTab);
@@ -42,6 +45,13 @@ const avatarText = (name) => (name || '?').charAt(0).toUpperCase();
 
 const promptCount = computed(() => items.value.filter((i) => i.kind === 'prompt').length);
 const communityCount = computed(() => items.value.filter((i) => i.kind === 'community').length);
+const adminCount = computed(() => items.value.filter((i) => i.kind === 'admin').length);
+
+/** 管理员（demo）：可发布全员通知 */
+const isAdmin = computed(() => authStore.state.user?.username === 'demo');
+const publishOpen = ref(false);
+const publishForm = reactive({ title: '', content: '' });
+const publishing = ref(false);
 
 const filteredItems = computed(() => {
   if (activeTab.value === 'all') return items.value;
@@ -51,6 +61,7 @@ const filteredItems = computed(() => {
 function tabCount(key) {
   if (key === 'prompt') return promptCount.value;
   if (key === 'community') return communityCount.value;
+  if (key === 'admin') return adminCount.value;
   return items.value.length;
 }
 
@@ -76,9 +87,10 @@ async function fetchAll() {
 
   try {
     const myId = authStore.state.user?.id;
-    const [commentRes, communityRes] = await Promise.all([
+    const [commentRes, communityRes, adminRes] = await Promise.all([
       commentApi.received({ page: 1, pageSize: 50 }),
       communityApi.notifications(),
+      adminApi.list(),
     ]);
 
     // 提示词留言：只保留别人发给我的（评论我的提示词 / 回复我的评论），自己的评论不算提醒
@@ -97,32 +109,150 @@ async function fetchAll() {
         to: { name: 'prompt-detail', params: { id: item.prompt_id } },
       }));
 
-    // 社区提醒：话题回复 / 评论被回复
-    const communityItems = (communityRes.data?.list || []).map((item) => ({
-      kind: 'community',
-      key: `community-${item.id}`,
-      actor_name: item.actor_name,
-      actor_avatar_url: item.actor_avatar_url || null,
-      action: item.type === 'reply_reply' ? '回复了你的评论' : '回复了你的话题',
+    // 社区提醒：话题回复 / 评论被回复 / 分区解散
+    const communityItems = (communityRes.data?.list || []).map((item) => {
+      const isDissolved = item.type === 'section_deleted';
+      return {
+        kind: 'community',
+        key: `community-${item.id}`,
+        actor_name: item.actor_name,
+        actor_avatar_url: item.actor_avatar_url || null,
+        action: isDissolved
+          ? '解散了你加入的社区'
+          : item.type === 'reply_reply'
+            ? '回复了你的评论'
+            : '回复了你的话题',
+        content: item.content || '',
+        target_title: isDissolved
+          ? item.section_name || '（社区已解散）'
+          : item.topic_title || '（话题已删除）',
+        targetLabel: isDissolved ? '社区' : '话题',
+        create_time: item.create_time,
+        to: isDissolved
+          ? { name: 'community-sections' }
+          : { name: 'community-detail', params: { id: item.topic_id } },
+      };
+    });
+
+    // 管理员通知：全员广播
+    const adminItems = (adminRes.data?.list || []).map((item) => ({
+      kind: 'admin',
+      key: `admin-${item.id}`,
+      id: item.id,
+      actor_name: item.sender_name || '管理员',
+      actor_avatar_url: null,
+      action: '发布了管理员通知',
       content: item.content || '',
-      target_title: item.topic_title || '（话题已删除）',
-      targetLabel: '话题',
+      target_title: item.title || '',
+      targetLabel: '通知',
       create_time: item.create_time,
-      to: { name: 'community-detail', params: { id: item.topic_id } },
+      to: null,
     }));
 
-    items.value = [...promptItems, ...communityItems].sort(
+    items.value = [...promptItems, ...communityItems, ...adminItems].sort(
       (a, b) => timeValue(b.create_time) - timeValue(a.create_time)
     );
 
-    // 两个接口都会把未读标记为已读，立即刷新顶栏红点
+    // 三个接口都会把未读标记为已读，立即刷新顶栏红点
     messageStore.refreshCommentUnread();
     messageStore.refreshCommunityUnread();
+    messageStore.refreshAdminUnread();
   } catch (error) {
     errorMessage.value = error.message;
     items.value = [];
   } finally {
     loading.value = false;
+  }
+}
+
+/** 管理员：发布 / 编辑全员通知；editingId 非空表示正在编辑该条 */
+const editingId = ref(null);
+
+/** 头部按钮：收起时退出编辑态 */
+function togglePublish() {
+  publishOpen.value = !publishOpen.value;
+  if (!publishOpen.value) cancelEdit();
+}
+
+/** 打开编辑：把该条内容填进表单 */
+function startEdit(item) {
+  editingId.value = item.id;
+  publishForm.title = item.target_title || '';
+  publishForm.content = item.content || '';
+  publishOpen.value = true;
+}
+
+/** 取消编辑，回到发布模式 */
+function cancelEdit() {
+  editingId.value = null;
+  publishForm.title = '';
+  publishForm.content = '';
+}
+
+/** 管理员：删除确认弹窗 */
+const deleteState = reactive({ visible: false, item: null });
+const deleting = ref(false);
+
+function askDelete(item) {
+  deleteState.item = item;
+  deleteState.visible = true;
+}
+
+/** 发布框：Enter 发送，Shift + Enter 换行；中文输入法选字中的回车不发送 */
+function onPublishKeydown(event) {
+  if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
+  event.preventDefault();
+  publishNotice();
+}
+
+/** 管理员：发布或保存全员通知（按 editingId 区分模式） */
+async function publishNotice() {
+  if (publishing.value) return;
+  const title = publishForm.title.trim();
+  const content = publishForm.content.trim();
+  if (!title) {
+    toast.error('请填写通知标题');
+    return;
+  }
+  if (!content) {
+    toast.error('请填写通知内容');
+    return;
+  }
+  publishing.value = true;
+  try {
+    if (editingId.value) {
+      await adminApi.update(editingId.value, { title, content });
+      toast.success('通知已更新');
+    } else {
+      await adminApi.publish({ title, content });
+      toast.success('通知已发布给全体用户');
+    }
+    cancelEdit();
+    publishOpen.value = false;
+    await fetchAll();
+  } catch (error) {
+    toast.error(error.message);
+  } finally {
+    publishing.value = false;
+  }
+}
+
+/** 管理员：确认删除全员通知 */
+async function confirmDelete() {
+  if (!deleteState.item || deleting.value) return;
+  deleting.value = true;
+  try {
+    await adminApi.remove(deleteState.item.id);
+    // 若正在编辑的就是这条，退出编辑态
+    if (editingId.value === deleteState.item.id) cancelEdit();
+    toast.success('通知已删除');
+    deleteState.visible = false;
+    deleteState.item = null;
+    await fetchAll();
+  } catch (error) {
+    toast.error(error.message);
+  } finally {
+    deleting.value = false;
   }
 }
 
@@ -134,7 +264,63 @@ onMounted(fetchAll);
     <div class="container narrow">
       <div class="page-head">
         <h1 class="page-title">消息提醒</h1>
+        <button
+          v-if="isAdmin"
+          class="btn btn-primary btn-sm"
+          type="button"
+          @click="togglePublish"
+        >
+          {{ publishOpen ? '收起发布框' : '＋ 发布管理员通知' }}
+        </button>
       </div>
+
+      <!-- 管理员发布 / 编辑全员通知（仅 demo） -->
+      <section v-if="isAdmin && publishOpen" class="card publish-form">
+        <p class="publish-mode-tag">
+          {{ editingId ? '正在编辑一条已有通知' : '新通知将推送给全体用户' }}
+          <button
+            v-if="editingId"
+            class="btn btn-ghost btn-sm"
+            type="button"
+            @click="cancelEdit(); publishOpen = false"
+          >
+            退出编辑
+          </button>
+        </p>
+        <div class="field">
+          <label class="label">通知标题</label>
+          <input
+            v-model="publishForm.title"
+            class="input"
+            type="text"
+            maxlength="100"
+            placeholder="例如：本周社区活动安排"
+            @keydown="onPublishKeydown"
+          />
+        </div>
+        <div class="field">
+          <label class="label">通知内容</label>
+          <textarea
+            v-model="publishForm.content"
+            class="textarea"
+            rows="4"
+            maxlength="1000"
+            placeholder="填写要通知全体同学的内容…（Enter 发送，Shift + Enter 换行）"
+            @keydown="onPublishKeydown"
+          ></textarea>
+        </div>
+        <div class="publish-actions">
+          <button
+            class="btn btn-primary btn-sm"
+            type="button"
+            :disabled="publishing"
+            @click="publishNotice"
+          >
+            <span v-if="publishing" class="spinner spinner--sm"></span>
+            {{ publishing ? (editingId ? '保存中…' : '发布中…') : (editingId ? '保存修改' : '发布给全体用户') }}
+          </button>
+        </div>
+      </section>
 
       <!-- 来源分类标签：提示词留言 / 社区回复 -->
       <nav class="tab-bar" aria-label="消息来源筛选">
@@ -170,11 +356,13 @@ onMounted(fetchAll);
 
       <!-- 消息列表 -->
       <div v-else-if="filteredItems.length > 0" class="notif-list">
-        <router-link
+        <component
+          :is="item.to ? 'router-link' : 'div'"
           v-for="item in filteredItems"
           :key="item.key"
           :to="item.to"
           class="notif-card"
+          :class="{ 'notif-card--static': !item.to }"
         >
           <span class="notif-avatar">
             <img
@@ -191,7 +379,7 @@ onMounted(fetchAll);
               <strong class="notif-actor">{{ item.actor_name }}</strong>
               <span class="notif-action">{{ item.action }}</span>
               <span class="kind-tag" :class="`kind-tag--${item.kind}`">
-                {{ item.kind === 'prompt' ? '提示词留言' : '社区回复' }}
+                {{ item.kind === 'prompt' ? '提示词留言' : item.kind === 'admin' ? '管理员通知' : '社区回复' }}
               </span>
             </p>
             <p v-if="item.content" class="notif-content">{{ item.content }}</p>
@@ -199,14 +387,36 @@ onMounted(fetchAll);
               <span class="notif-target">
                 {{ item.targetLabel }}：{{ item.target_title || '（内容已删除）' }}
               </span>
-              <span class="notif-time" :title="item.create_time">
-                {{ formatFromNow(item.create_time) }}
+              <span class="notif-foot-right">
+                <!-- 管理员：可编辑 / 删除自己发布的通知 -->
+                <span v-if="isAdmin && item.kind === 'admin'" class="admin-actions">
+                  <button
+                    class="admin-action-btn"
+                    type="button"
+                    title="编辑这条通知"
+                    @click="startEdit(item)"
+                  >
+                    编辑
+                  </button>
+                  <span class="admin-action-divider" aria-hidden="true">·</span>
+                  <button
+                    class="admin-action-btn admin-action-btn--danger"
+                    type="button"
+                    title="删除这条通知"
+                    @click="askDelete(item)"
+                  >
+                    删除
+                  </button>
+                </span>
+                <span class="notif-time" :title="item.create_time">
+                  {{ formatFromNow(item.create_time) }}
+                </span>
               </span>
             </div>
           </div>
 
-          <span class="notif-go" aria-hidden="true">→</span>
-        </router-link>
+          <span v-if="item.to" class="notif-go" aria-hidden="true">→</span>
+        </component>
       </div>
 
       <!-- 空状态 -->
@@ -216,9 +426,11 @@ onMounted(fetchAll);
           {{
             activeTab === 'prompt'
               ? '还没有提示词留言'
-              : activeTab === 'community'
+              :             activeTab === 'community'
                 ? '还没有社区回复'
-                : '还没有消息提醒'
+                : activeTab === 'admin'
+                  ? '还没有管理员通知'
+                  : '还没有消息提醒'
           }}
         </p>
         <p class="hint">
@@ -227,7 +439,9 @@ onMounted(fetchAll);
               ? '别人评论你发布的提示词，或回复你的评论时，会在这里提醒你'
               : activeTab === 'community'
                 ? '别人回复你发布的话题，或回复你的评论时，会在这里提醒你'
-                : '提示词留言和社区回复都会汇总在这里，按上方分类查看'
+                : activeTab === 'admin'
+                  ? '管理员发布的全员通知会在这里显示'
+                  : '提示词留言、社区回复和管理员通知都会汇总在这里，按上方分类查看'
           }}
         </p>
         <div class="empty-actions">
@@ -237,6 +451,16 @@ onMounted(fetchAll);
           <router-link v-else to="/" class="btn btn-primary btn-sm">去提示词广场</router-link>
         </div>
       </div>
+
+      <!-- 管理员删除通知：二次确认 -->
+      <ConfirmDialog
+        v-model="deleteState.visible"
+        title="删除这条管理员通知？"
+        :message="`「${deleteState.item?.target_title || ''}」将从所有用户的通知列表中移除，且不可恢复。`"
+        confirm-text="确认删除"
+        :loading="deleting"
+        @confirm="confirmDelete"
+      />
     </div>
   </div>
 </template>
@@ -247,7 +471,36 @@ onMounted(fetchAll);
 }
 
 .page-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
   padding: 26px 0 14px;
+}
+
+/* 管理员发布通知表单 */
+.publish-form {
+  padding: 18px 20px;
+  margin-bottom: 14px;
+}
+
+.publish-mode-tag {
+  margin: 0 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12.5px;
+  color: var(--c-text-3);
+}
+
+.publish-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--c-border);
 }
 
 .page-title {
@@ -396,6 +649,21 @@ onMounted(fetchAll);
   color: #0f766e;
 }
 
+.kind-tag--admin {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+/* 管理员通知无跳转目标，去掉可点击手势 */
+.notif-card--static {
+  cursor: default;
+}
+
+.notif-card--static:hover {
+  border-color: var(--c-border);
+  box-shadow: none;
+}
+
 .notif-content {
   margin: 6px 0 0;
   padding: 8px 10px;
@@ -433,6 +701,47 @@ onMounted(fetchAll);
 .notif-time {
   white-space: nowrap;
   flex: none;
+}
+
+/* 卡片右下角：管理员操作 + 时间 */
+.notif-foot-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+
+/* 管理员：编辑 / 删除自己发布的通知 */
+.admin-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.admin-action-btn {
+  border: none;
+  background: none;
+  padding: 2px 4px;
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--c-primary-dark);
+  cursor: pointer;
+  border-radius: 6px;
+  transition: opacity 0.15s ease;
+}
+
+.admin-action-btn:hover {
+  opacity: 0.7;
+  text-decoration: underline;
+}
+
+.admin-action-btn--danger {
+  color: #dc2626;
+}
+
+.admin-action-divider {
+  color: var(--c-text-3);
+  font-size: 11px;
 }
 
 .notif-go {

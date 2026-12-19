@@ -16,6 +16,7 @@ import { ref, computed, nextTick, onMounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import VariablePreview from '@/components/VariablePreview.vue';
 import ConfirmDialog from '@/components/ConfirmDialog.vue';
+import ImageLightbox from '@/components/ImageLightbox.vue';
 import { promptApi, collectionApi, commentApi } from '@/api';
 import { authStore } from '@/stores/auth';
 import { messageStore } from '@/stores/message';
@@ -29,6 +30,10 @@ const prompt = ref(null);
 const loading = ref(true);
 const loadError = ref('');
 const forbidden = ref(false);
+
+/** 截图灯箱 */
+const lightboxIndex = ref(-1);
+const lightboxImages = computed(() => (prompt.value?.image_url ? [prompt.value.image_url] : []));
 
 // 收藏
 const collecting = ref(false);
@@ -433,9 +438,16 @@ onMounted(async () => {
           <!-- 截图 -->
           <section v-if="prompt.image_url" class="prompt-section">
             <h2 class="section-title">截图</h2>
-            <a :href="prompt.image_url" target="_blank" rel="noopener" class="shot-link">
-              <img class="prompt-image" :src="prompt.image_url" alt="提示词截图" />
-            </a>
+            <div
+              class="shot-link zoomable"
+              role="button"
+              tabindex="0"
+              title="点击放大查看 / 下载"
+              @click="lightboxIndex = 0"
+              @keydown.enter="lightboxIndex = 0"
+            >
+              <img class="prompt-image" :src="prompt.image_url" alt="提示词截图，点击放大" />
+            </div>
           </section>
         </article>
 
@@ -622,6 +634,9 @@ onMounted(async () => {
       :loading="deleting"
       @confirm="handleDelete"
     />
+
+    <!-- 截图放大灯箱 -->
+    <ImageLightbox v-model="lightboxIndex" :images="lightboxImages" />
   </div>
 </template>
 
@@ -871,6 +886,7 @@ onMounted(async () => {
   border-radius: var(--radius);
   overflow: hidden;
   border: 1px solid var(--c-border);
+  cursor: pointer;
 }
 
 .prompt-image {
@@ -883,6 +899,11 @@ onMounted(async () => {
 
 .shot-link:hover .prompt-image {
   opacity: 0.92;
+}
+
+.shot-link:focus-visible {
+  outline: 2px solid var(--c-primary);
+  outline-offset: 2px;
 }
 
 /* ---------------- 评论 ---------------- */

@@ -10,10 +10,12 @@
  *   5. 自己发的话题可在列表直接删除（二次确认）；管理员 demo 可置顶
  *   6. 消息提醒入口：贴主收到回复 / 评论被回复时的未读红点
  */
-import { ref, reactive, computed, onMounted, watch } from 'vue';
+import { ref, reactive, computed, onMounted, onBeforeUnmount, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import PaginationBar from '@/components/PaginationBar.vue';
 import ConfirmDialog from '@/components/ConfirmDialog.vue';
+import ImageUploader from '@/components/ImageUploader.vue';
+import ImageLightbox from '@/components/ImageLightbox.vue';
 import { communityApi } from '@/api';
 import { authStore } from '@/stores/auth';
 import { toast } from '@/stores/toast';
@@ -47,7 +49,7 @@ const currentSection = computed(
 
 /** 发帖表单：默认收起，点「发起讨论」展开 */
 const formOpen = ref(false);
-const form = reactive({ title: '', content: '' });
+const form = reactive({ title: '', content: '', imageUrls: [] });
 const submitting = ref(false);
 const titleMax = 80;
 const contentMax = 5000;
@@ -55,6 +57,16 @@ const contentMax = 5000;
 /** 删除确认弹窗状态 */
 const deleteTarget = ref(null);
 const deleting = ref(false);
+
+/** 灯箱：按话题图组打开，点击缩略图在同帖图片间切换 */
+const lightboxIndex = ref(-1);
+const lightboxImages = ref([]);
+function openLightbox(urls, index = 0) {
+  const arr = Array.isArray(urls) ? urls.filter(Boolean) : (urls ? [urls] : []);
+  if (!arr.length) return;
+  lightboxImages.value = arr;
+  lightboxIndex.value = index;
+}
 
 /** 管理员（demo）：可置顶话题 */
 const isAdmin = computed(() => authStore.state.user?.username === 'demo');
@@ -131,6 +143,20 @@ function goSection(id) {
   router.push({ name: 'community', query: nextQuery });
 }
 
+/** 社区切换下拉：当前按钮显示所在社区名，点击展开全部社区列表 */
+const sectionMenuOpen = ref(false);
+const sectionSwitcherRef = ref(null);
+function pickSection(id) {
+  sectionMenuOpen.value = false;
+  if (Number(id) !== currentSectionId.value) goSection(id);
+}
+/** 点击下拉外部区域时收起菜单 */
+function onDocClick(event) {
+  if (sectionMenuOpen.value && sectionSwitcherRef.value && !sectionSwitcherRef.value.contains(event.target)) {
+    sectionMenuOpen.value = false;
+  }
+}
+
 /** 加入 / 退出分区 */
 async function handleJoin(section) {
   if (!authStore.isLoggedIn.value) {
@@ -175,12 +201,14 @@ async function submitTopic() {
   try {
     const payload = { title, content };
     if (currentSectionId.value) payload.section_id = currentSectionId.value;
+    if (form.imageUrls.length) payload.image_urls = [...form.imageUrls];
 
     const res = await communityApi.createTopic(payload);
     toast.success('话题发布成功');
     formOpen.value = false;
     form.title = '';
     form.content = '';
+    form.imageUrls = [];
     await fetchSections();
     // 发布成功后跳到新话题的详情页，衔接最自然
     router.push({ name: 'community-detail', params: { id: res.data.topic.id } });
@@ -239,6 +267,10 @@ watch(
 
 onMounted(async () => {
   await Promise.all([fetchSections(), fetchList()]);
+  document.addEventListener('click', onDocClick);
+});
+onBeforeUnmount(() => {
+  document.removeEventListener('click', onDocClick);
 });
 </script>
 
@@ -247,8 +279,41 @@ onMounted(async () => {
     <div class="container">
       <!-- 页头 -->
       <section class="page-head">
-        <div>
-          <h1 class="page-title">社区讨论</h1>
+        <h1 class="page-title">社区讨论</h1>
+      </section>
+
+      <!-- 分区胶囊导航：社区切换器 + 分区广场/发起讨论 同一行 -->
+      <nav class="section-bar" aria-label="社区分区导航">
+        <div class="section-switcher" ref="sectionSwitcherRef">
+          <button
+            class="sec-pill section-switcher-btn"
+            type="button"
+            :aria-expanded="sectionMenuOpen"
+            @click="sectionMenuOpen = !sectionMenuOpen"
+          >
+            <span class="switcher-name">{{ currentSection ? currentSection.name : '公共社区' }}</span>
+            <span class="switcher-caret" :class="{ 'is-open': sectionMenuOpen }" aria-hidden="true">▾</span>
+          </button>
+          <div v-if="sectionMenuOpen" class="section-menu">
+            <button
+              class="section-menu-item"
+              :class="{ 'is-current': !currentSectionId }"
+              type="button"
+              @click="pickSection(0)"
+            >
+              公共社区
+            </button>
+            <button
+              v-for="sec in sections"
+              :key="sec.id"
+              class="section-menu-item"
+              :class="{ 'is-current': currentSectionId === Number(sec.id) }"
+              type="button"
+              @click="pickSection(sec.id)"
+            >
+              {{ sec.name }}
+            </button>
+          </div>
         </div>
         <div class="head-actions">
           <router-link to="/community/sections" class="btn btn-ghost">分区广场</router-link>
@@ -256,34 +321,6 @@ onMounted(async () => {
             {{ formOpen ? '收起表单' : '＋ 发起讨论' }}
           </button>
         </div>
-      </section>
-
-      <!-- 分区胶囊导航：公共社区始终第一，后面是我加入 / 全部分区入口 -->
-      <nav class="section-bar" aria-label="社区分区导航">
-        <button
-          class="sec-pill"
-          :class="{ 'is-active': !currentSectionId }"
-          type="button"
-          :aria-pressed="!currentSectionId"
-          @click="goSection(0)"
-        >
-          公共社区
-        </button>
-        <button
-          v-for="sec in sections"
-          :key="sec.id"
-          class="sec-pill"
-          :class="{ 'is-active': currentSectionId === Number(sec.id) }"
-          type="button"
-          :aria-pressed="currentSectionId === Number(sec.id)"
-          @click="goSection(sec.id)"
-        >
-          {{ sec.name }}
-          <span v-if="sec.joined" class="sec-joined-dot" aria-hidden="true"></span>
-        </button>
-        <router-link to="/community/sections" class="sec-more">
-          全部分区（{{ sections.length }}）→
-        </router-link>
       </nav>
 
       <!-- 当前分区信息卡（在分区里才显示） -->
@@ -346,6 +383,10 @@ onMounted(async () => {
             placeholder="补充背景、贴出你遇到的现象或你的思路，越具体别人越好回答…（Enter 发送，Shift+Enter 换行）"
             @keydown.enter.exact.prevent="submitTopic"
           ></textarea>
+        </div>
+        <div class="field">
+          <label class="label">配图（可选，最多 9 张）</label>
+          <ImageUploader v-model="form.imageUrls" />
         </div>
         <div class="form-actions">
           <button
@@ -430,6 +471,17 @@ onMounted(async () => {
               {{ topic.title }}
             </h3>
             <p class="topic-summary">{{ topic.summary || '（无正文摘要）' }}</p>
+            <div v-if="topic.image_urls && topic.image_urls.length" class="topic-thumbs">
+              <img
+                v-for="(img, imgIdx) in topic.image_urls"
+                :key="imgIdx"
+                class="topic-thumb zoomable"
+                :src="img"
+                alt="话题配图，点击放大"
+                title="点击放大查看 / 下载"
+                @click.prevent.stop="openLightbox(topic.image_urls, imgIdx)"
+              />
+            </div>
             <footer class="topic-foot">
               <span class="topic-author">
                 <span class="topic-avatar">
@@ -533,6 +585,9 @@ onMounted(async () => {
       :loading="deleting"
       @confirm="handleDelete"
     />
+
+    <!-- 图片放大灯箱 -->
+    <ImageLightbox v-model="lightboxIndex" :images="lightboxImages" />
   </div>
 </template>
 
@@ -557,7 +612,8 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   gap: 10px;
-  flex-wrap: wrap;
+  flex: none;
+  margin-left: auto;
 }
 
 /* ---------------- 分区胶囊导航 ---------------- */
@@ -566,10 +622,8 @@ onMounted(async () => {
   align-items: center;
   gap: 8px;
   flex-wrap: nowrap;
-  overflow-x: auto;
   padding: 2px 2px 8px;
   margin-bottom: 12px;
-  scrollbar-width: thin;
 }
 
 .sec-pill {
@@ -603,30 +657,90 @@ onMounted(async () => {
   box-shadow: 0 4px 12px rgba(79, 70, 229, 0.24);
 }
 
-.sec-joined-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #22c55e;
+/* ---------------- 社区切换器 ---------------- */
+.section-switcher {
+  position: relative;
   flex: none;
 }
 
-.sec-pill.is-active .sec-joined-dot {
-  background: rgba(255, 255, 255, 0.9);
-}
-
-.sec-more {
-  flex: none;
-  margin-left: auto;
-  padding: 0 4px;
-  font-size: 12.5px;
+.section-switcher-btn {
+  background: var(--c-primary);
+  border-color: var(--c-primary);
+  color: #fff;
   font-weight: 600;
-  color: var(--c-primary-dark);
+  box-shadow: 0 4px 12px rgba(79, 70, 229, 0.24);
+}
+
+.section-switcher-btn:hover {
+  background: var(--c-primary-dark, var(--c-primary));
+  border-color: var(--c-primary);
+  color: #fff;
+}
+
+.switcher-name {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.sec-more:hover {
-  opacity: 0.75;
+.switcher-caret {
+  font-size: 11px;
+  line-height: 1;
+  transition: transform 0.2s ease;
+}
+
+.switcher-caret.is-open {
+  transform: rotate(180deg);
+}
+
+.section-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 30;
+  min-width: 180px;
+  max-height: 320px;
+  overflow-y: auto;
+  padding: 6px;
+  background: var(--c-surface);
+  border: 1px solid var(--c-border);
+  border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(30, 58, 138, 0.16);
+}
+
+.section-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 12px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--c-text-2);
+  font-size: 13px;
+  font-family: inherit;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.section-menu-item:hover {
+  background: var(--c-primary-light);
+  color: var(--c-primary-dark);
+}
+
+.section-menu-item.is-current {
+  color: var(--c-primary-dark);
+  font-weight: 600;
+}
+
+.section-menu-item.is-current::after {
+  content: '✓';
+  color: var(--c-primary);
 }
 
 /* ---------------- 当前分区信息卡 ---------------- */
@@ -882,6 +996,34 @@ onMounted(async () => {
   transition: all var(--transition);
 }
 
+.topic-thumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0 2px;
+}
+
+.topic-thumb {
+  /* 1:1 正方形缩略图，cover 裁切；点击灯箱看原图比例 */
+  display: block;
+  width: 108px;
+  height: 108px;
+  border-radius: 10px;
+  border: 1px solid #e3e8f4;
+  object-fit: cover;
+}
+
+/* 配图可点击放大 */
+.zoomable {
+  cursor: zoom-in;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.zoomable:hover {
+  border-color: #b9cdf5;
+  box-shadow: 0 4px 16px rgba(30, 58, 138, 0.1);
+}
+
 .topic-card:hover .topic-pin {
   opacity: 1;
 }
@@ -1061,18 +1203,15 @@ onMounted(async () => {
     font-size: 22px;
   }
 
-  .head-actions {
-    width: 100%;
+  .section-bar {
+    flex-wrap: wrap;
+    overflow-x: visible;
   }
 
   .head-actions .btn {
     height: 36px;
     padding: 0 12px;
     font-size: 13px;
-  }
-
-  .sec-more {
-    margin-left: 0;
   }
 
   .topic-side {
