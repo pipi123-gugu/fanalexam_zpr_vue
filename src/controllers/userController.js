@@ -3,6 +3,7 @@
  */
 
 const userService = require('../services/userService');
+const communityService = require('../services/communityService');
 const { ok, paginated } = require('../utils/response');
 const asyncHandler = require('../utils/asyncHandler');
 
@@ -54,6 +55,15 @@ const listFollowing = asyncHandler(async (req, res) => {
 });
 
 /**
+ * GET /api/users/:id/sections
+ * TA 加入的社区（公开可见）
+ */
+const listJoinedSections = asyncHandler(async (req, res) => {
+  const list = await communityService.listJoinedSections(req.params.id);
+  return ok(res, { list });
+});
+
+/**
  * PUT /api/users/me
  * 更新当前登录用户的显示姓名与头像（需登录）
  */
@@ -85,6 +95,7 @@ module.exports = {
   listPrompts,
   listCollections,
   listFollowing,
+  listJoinedSections,
   toggleFollow,
   searchUsers,
   updateProfile,

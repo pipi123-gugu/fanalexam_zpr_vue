@@ -22,6 +22,7 @@ const userController = require('../controllers/userController');
 const messageController = require('../controllers/messageController');
 const aiController = require('../controllers/aiController');
 const communityController = require('../controllers/communityController');
+const adminNotificationController = require('../controllers/adminNotificationController');
 const { requireAuth, optionalAuth } = require('../middleware/auth');
 const { singleImage } = require('../middleware/upload');
 
@@ -62,6 +63,7 @@ router.get('/users/:id', optionalAuth, userController.getProfile); // 主页信�
 router.get('/users/:id/prompts', optionalAuth, userController.listPrompts); // TA 发布的
 router.get('/users/:id/collections', requireAuth, userController.listCollections); // 我的收藏（仅本人）
 router.get('/users/:id/following', userController.listFollowing); // TA 关注的人
+router.get('/users/:id/sections', userController.listJoinedSections); // TA 加入的社区（公开）
 router.post('/users/:id/follow', requireAuth, userController.toggleFollow); // 关注 / 取关
 
 // ---------------- 我的留言模块 ----------------
@@ -96,10 +98,19 @@ router.delete('/community/replies/:id', requireAuth, communityController.deleteR
 router.get('/community/sections', optionalAuth, communityController.listSections);
 router.post('/community/sections', requireAuth, communityController.createSection);
 router.post('/community/sections/:id/join', requireAuth, communityController.toggleSectionJoin);
+router.delete('/community/sections/:id', requireAuth, communityController.removeSection); // 解散分区（吧主/管理员）
 
 // 社区消息提醒：贴主收到回复提醒 / 被回复者收到提醒
 router.get('/community/notifications/unread', requireAuth, communityController.getUnreadNotifications);
 router.get('/community/notifications', requireAuth, communityController.listNotifications);
+
+// ---------------- 管理员全员通知 ----------------
+// 查看需要登录；发布/编辑/删除仅管理员 demo（服务层校验）
+router.get('/admin/notifications/unread', requireAuth, adminNotificationController.getUnread);
+router.get('/admin/notifications', requireAuth, adminNotificationController.listMine);
+router.post('/admin/notifications', requireAuth, adminNotificationController.publish);
+router.put('/admin/notifications/:id', requireAuth, adminNotificationController.update);
+router.delete('/admin/notifications/:id', requireAuth, adminNotificationController.remove);
 
 // ---------------- AI 优化提示词 ----------------
 router.post('/ai/optimize', requireAuth, aiController.optimize);

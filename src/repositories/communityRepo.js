@@ -21,10 +21,13 @@ function escapeLike(value) {
  * 新增话题
  * @returns {Promise<number>} 话题 id
  */
-async function createTopic(userId, title, content, sectionId = null) {
+async function createTopic(userId, title, content, sectionId = null, imageUrls = []) {
+  const urls = Array.isArray(imageUrls) ? imageUrls : [];
+  const first = urls[0] || null;
+  const json = urls.length ? JSON.stringify(urls) : null;
   const result = await execute(
-    'INSERT INTO `community_topic` (user_id, title, content, section_id) VALUES (?, ?, ?, ?)',
-    [userId, title, content, sectionId]
+    'INSERT INTO `community_topic` (user_id, title, content, section_id, image_url, image_urls) VALUES (?, ?, ?, ?, ?, ?)',
+    [userId, title, content, sectionId, first, json]
   );
   return result.insertId;
 }
@@ -41,6 +44,8 @@ async function findTopicById(topicId) {
        t.content,
        t.is_pinned,
        t.section_id,
+       t.image_url,
+       t.image_urls,
        s.name AS section_name,
        t.create_time,
        COALESCE(NULLIF(u.nickname, ''), u.username) AS author_name,
@@ -87,6 +92,8 @@ async function findTopicList({ keyword, sectionId = null, pageSize, offset }) {
        t.content,
        t.is_pinned,
        t.section_id,
+       t.image_url,
+       t.image_urls,
        s.name AS section_name,
        t.create_time,
        COALESCE(NULLIF(u.nickname, ''), u.username) AS author_name,
@@ -135,10 +142,13 @@ async function countTopics(keyword, sectionId = null) {
  * 新增回复
  * @returns {Promise<number>} 回复 id
  */
-async function createReply(topicId, userId, content, parentId = null) {
+async function createReply(topicId, userId, content, parentId = null, imageUrls = []) {
+  const urls = Array.isArray(imageUrls) ? imageUrls : [];
+  const first = urls[0] || null;
+  const json = urls.length ? JSON.stringify(urls) : null;
   const result = await execute(
-    'INSERT INTO `community_reply` (topic_id, user_id, parent_id, content) VALUES (?, ?, ?, ?)',
-    [topicId, userId, parentId, content]
+    'INSERT INTO `community_reply` (topic_id, user_id, parent_id, content, image_url, image_urls) VALUES (?, ?, ?, ?, ?, ?)',
+    [topicId, userId, parentId, content, first, json]
   );
   return result.insertId;
 }
@@ -154,6 +164,8 @@ async function findReplyById(replyId) {
        r.user_id,
        r.parent_id,
        r.content,
+       r.image_url,
+       r.image_urls,
        r.create_time,
        COALESCE(NULLIF(u.nickname, ''), u.username) AS author_name,
        u.avatar_url AS author_avatar_url
@@ -175,6 +187,8 @@ async function listRepliesByTopic(topicId) {
        r.user_id,
        r.parent_id,
        r.content,
+       r.image_url,
+       r.image_urls,
        r.create_time,
        COALESCE(NULLIF(u.nickname, ''), u.username) AS author_name,
        u.avatar_url AS author_avatar_url
@@ -310,15 +324,60 @@ async function listJoinedSectionIds(userId) {
   return rows.map((row) => Number(row.section_id));
 }
 
+/** 某用户加入的全部分区详情（个人主页「我加入的社区」用） */
+async function listJoinedSections(userId) {
+  return query(
+    `SELECT
+       s.id,
+       s.name,
+       s.description,
+       s.owner_id,
+       s.create_time,
+       COALESCE(NULLIF(u.nickname, ''), u.username) AS owner_name,
+       (SELECT COUNT(*) FROM \`community_section_member\` m WHERE m.section_id = s.id) AS member_count,
+       (SELECT COUNT(*) FROM \`community_topic\` t WHERE t.section_id = s.id) AS topic_count
+     FROM \`community_section\` s
+     INNER JOIN \`user\` u ON u.id = s.owner_id
+     INNER JOIN \`community_section_member\` mine ON mine.section_id = s.id AND mine.user_id = ?
+     ORDER BY mine.create_time DESC, s.id DESC`,
+    [userId]
+  );
+}
+
+/** 分区全体的成员 user_id（解散时逐一发通知用） */
+async function listSectionMemberIds(sectionId) {
+  const rows = await query(
+    'SELECT user_id FROM `community_section_member` WHERE section_id = ?',
+    [sectionId]
+  );
+  return rows.map((row) => Number(row.user_id));
+}
+
+/** 解散分区：分区下的话题退回公共社区（section_id 置空），再删分区（成员级联删除） */
+async function deleteSection(sectionId) {
+  await execute('UPDATE `community_topic` SET section_id = NULL WHERE section_id = ?', [sectionId]);
+  const result = await execute('DELETE FROM `community_section` WHERE id = ?', [sectionId]);
+  return result.affectedRows;
+}
+
 // ==================== 社区消息提醒 ====================
 
 /**
  * 写入一条提醒（接收者与触发者相同则跳过，由服务层保证）
  */
-async function createNotification({ userId, actorId, type, topicId, replyId = null, content = '' }) {
+async function createNotification({
+  userId,
+  actorId,
+  type,
+  topicId = null,
+  replyId = null,
+  content = '',
+  sectionId = null,
+  sectionName = null,
+}) {
   const result = await execute(
-    'INSERT INTO `community_notification` (user_id, actor_id, type, topic_id, reply_id, content) VALUES (?, ?, ?, ?, ?, ?)',
-    [userId, actorId, type, topicId, replyId, content]
+    'INSERT INTO `community_notification` (user_id, actor_id, type, topic_id, reply_id, content, section_id, section_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    [userId, actorId, type, topicId, replyId, content, sectionId, sectionName]
   );
   return result.insertId;
 }
@@ -342,6 +401,8 @@ async function listNotifications(userId, limit = 50) {
        n.type,
        n.topic_id,
        n.reply_id,
+       n.section_id,
+       n.section_name,
        n.content,
        n.is_read,
        n.create_time,
@@ -387,6 +448,9 @@ module.exports = {
   addMember,
   removeMember,
   listJoinedSectionIds,
+  listJoinedSections,
+  listSectionMemberIds,
+  deleteSection,
   createNotification,
   countUnreadNotifications,
   listNotifications,

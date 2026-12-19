@@ -43,14 +43,15 @@ const deleteTopic = asyncHandler(async (req, res) => {
 
 /**
  * POST /api/community/topics/:id/replies  发表回复（需登录）
- * body: { content, parent_id? }
+ * body: { content, parent_id?, image_urls? }
  */
 const createReply = asyncHandler(async (req, res) => {
   const reply = await communityService.addReply(
     req.user.id,
     req.params.id,
     req.body?.content,
-    req.body?.parent_id
+    req.body?.parent_id,
+    req.body?.image_urls ?? req.body?.image_url
   );
   return created(res, { reply }, reply.parent_id ? '回复成功' : '回复成功');
 });
@@ -101,6 +102,14 @@ const toggleSectionJoin = asyncHandler(async (req, res) => {
   return ok(res, data, data.joined ? '已加入分区' : '已退出分区');
 });
 
+/**
+ * DELETE /api/community/sections/:id  解散分区（仅吧主或管理员 demo）
+ */
+const removeSection = asyncHandler(async (req, res) => {
+  const data = await communityService.removeSection(req.params.id, req.user);
+  return ok(res, data, '分区已解散，已通知全体成员');
+});
+
 // ---------------- 社区消息提醒 ----------------
 
 /**
@@ -130,6 +139,7 @@ module.exports = {
   listSections,
   createSection,
   toggleSectionJoin,
+  removeSection,
   getUnreadNotifications,
   listNotifications,
 };

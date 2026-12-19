@@ -16,6 +16,67 @@ const {
   normalizePagination,
 } = require('../utils/validators');
 
+/** 单张配图校验：只允许本站 /uploads/ 相对路径或 http(s) 绝对地址，且后缀 jpg/jpeg/png */
+function normalizeOneImageUrl(value) {
+  if (typeof value !== 'string') throw new ValidationError('图片地址格式不正确');
+  const url = value.trim();
+  if (!/^(\/uploads\/|https?:\/\/)/i.test(url)) {
+    throw new ValidationError('图片地址格式不正确');
+  }
+  if (!/\.(jpe?g|png)([?#].*)?$/i.test(url)) {
+    throw new ValidationError('图片仅支持 JPG 和 PNG 格式');
+  }
+  return url.slice(0, 500);
+}
+
+/** 最多 9 张配图；兼容历史单图字符串 image_url 与新数组 image_urls */
+function normalizeImageUrls(imageUrls, legacyImageUrl) {
+  let arr = imageUrls;
+  if (arr === undefined || arr === null || arr === '') {
+    // 兼容旧的单图字段
+    arr = legacyImageUrl ? [legacyImageUrl] : [];
+  }
+  // 兼容首参为单个字符串（旧 image_url 直传）
+  if (typeof arr === 'string') arr = [arr];
+  if (!Array.isArray(arr)) throw new ValidationError('图片列表格式不正确');
+  if (arr.length > 9) throw new ValidationError('最多只能上传 9 张图片');
+  // 去重（保留顺序）
+  const seen = new Set();
+  const result = [];
+  arr.forEach((item) => {
+    const url = normalizeOneImageUrl(item);
+    if (!seen.has(url)) {
+      seen.add(url);
+      result.push(url);
+    }
+  });
+  return result;
+}
+
+/** 把数据库里的 image_urls（JSON 字符串）解析成数组，兼容旧单图 image_url */
+function parseImageUrls(row) {
+  if (!row) return [];
+  if (row.image_urls) {
+    try {
+      const parsed = JSON.parse(row.image_urls);
+      if (Array.isArray(parsed)) return parsed;
+    } catch (_) {
+      /* 解析失败则回退到单图 */
+    }
+  }
+  return row.image_url ? [row.image_url] : [];
+}
+
+/** 组装对外返回的图片字段：image_urls 数组 + image_url 首图（兼容旧前端） */
+function withImageFields(row) {
+  const imageUrls = parseImageUrls(row);
+  return {
+    ...row,
+    image_urls: imageUrls,
+    image_url: imageUrls[0] || null,
+  };
+}
+
 /** 把扁平回复数组组装成「顶层楼层 + replies」两层结构（与评论区同一套算法） */
 function buildReplyTree(rows, topicOwnerId) {
   const map = new Map();
@@ -26,6 +87,7 @@ function buildReplyTree(rows, topicOwnerId) {
       user_id: row.user_id,
       parent_id: row.parent_id,
       content: row.content,
+      ...withImageFields(row),
       create_time: row.create_time,
       author_name: row.author_name,
       author_avatar_url: row.author_avatar_url || null,
@@ -82,9 +144,11 @@ async function addTopic(userId, payload) {
     }
   }
 
-  const topicId = await communityRepo.createTopic(userId, title, content, sectionId);
+  const imageUrls = normalizeImageUrls(payload?.image_urls, payload?.image_url);
+
+  const topicId = await communityRepo.createTopic(userId, title, content, sectionId, imageUrls);
   const topic = await communityRepo.findTopicById(topicId);
-  return { ...topic, is_mine: true };
+  return { ...withImageFields(topic), is_mine: true };
 }
 
 /**
@@ -113,7 +177,7 @@ async function listTopics(query = {}, viewerId = null) {
 
   return {
     list: list.map((item) => ({
-      ...item,
+      ...withImageFields(item),
       // 正文截断成摘要，列表页不需要整篇
       summary: String(item.content || '').slice(0, 160),
       is_mine: Boolean(viewerId) && Number(item.user_id) === Number(viewerId),
@@ -139,7 +203,7 @@ async function getTopicDetail(topicIdParam, viewerId = null) {
 
   return {
     topic: {
-      ...topic,
+      ...withImageFields(topic),
       is_mine: Boolean(viewerId) && Number(topic.user_id) === Number(viewerId),
     },
     replies: buildReplyTree(rows, topic.user_id),
@@ -153,8 +217,9 @@ async function getTopicDetail(topicIdParam, viewerId = null) {
  * @param {string|number} topicIdParam 话题 id
  * @param {string} content 内容
  * @param {string|number|null} parentIdParam 回复的回复 id，顶层不传
+ * @param {string[]|string|null} imageUrlsParam 配图地址数组（可选，最多 9 张，仅 jpg/png）
  */
-async function addReply(userId, topicIdParam, content, parentIdParam) {
+async function addReply(userId, topicIdParam, content, parentIdParam, imageUrlsParam = null) {
   const topicId = requirePositiveInt(topicIdParam, '话题 ID');
   const topic = await communityRepo.findTopicById(topicId);
 
@@ -180,7 +245,9 @@ async function addReply(userId, topicIdParam, content, parentIdParam) {
     }
   }
 
-  const replyId = await communityRepo.createReply(topicId, userId, text, parentId);
+  const imageUrls = normalizeImageUrls(imageUrlsParam);
+
+  const replyId = await communityRepo.createReply(topicId, userId, text, parentId, imageUrls);
   const reply = await communityRepo.findReplyById(replyId);
 
   // 留言提醒：
@@ -219,7 +286,7 @@ async function addReply(userId, topicIdParam, content, parentIdParam) {
   }
 
   return {
-    ...reply,
+    ...withImageFields(reply),
     is_author: reply.user_id === topic.user_id,
     reply_to_name: parent ? parent.author_name : null,
   };
@@ -358,6 +425,61 @@ async function toggleSectionJoin(sectionIdParam, userId) {
   };
 }
 
+/**
+ * 删除分区（仅吧主本人或管理员 demo）
+ * 删除前先给所有成员写一条 section_deleted 通知，再把分区下话题退回公共社区并删除分区。
+ * @param {string|number} sectionIdParam 分区 id
+ * @param {{id:number, username:string}} user 当前用户
+ */
+async function removeSection(sectionIdParam, user) {
+  const sectionId = requirePositiveInt(sectionIdParam, '分区 ID');
+  const section = await communityRepo.findSectionById(sectionId);
+  if (!section) {
+    throw new NotFoundError('分区不存在或已解散');
+  }
+
+  const isOwner = Number(section.owner_id) === Number(user.id);
+  const isAdmin = user?.username === ADMIN_USERNAME;
+  if (!isOwner && !isAdmin) {
+    throw new ForbiddenError('只有吧主或管理员可以解散分区');
+  }
+
+  // 先通知全体成员（含吧主自己），再执行删除；通知写失败不影响删除本身
+  try {
+    const memberIds = await communityRepo.listSectionMemberIds(sectionId);
+    for (const memberId of memberIds) {
+      await communityRepo.createNotification({
+        userId: memberId,
+        actorId: user.id,
+        type: 'section_deleted',
+        topicId: null,
+        replyId: null,
+        content: `你加入的分区「${section.name}」已被解散，分区内话题已移回公共社区。`,
+        sectionId,
+        sectionName: section.name,
+      });
+    }
+  } catch (error) {
+    console.error('写入分区解散通知失败:', error.message);
+  }
+
+  await communityRepo.deleteSection(sectionId);
+  return { deleted: true };
+}
+
+/**
+ * 某用户加入的全部分区（个人主页「我加入的社区」，公开可见）
+ */
+async function listJoinedSections(userIdParam) {
+  const userId = requirePositiveInt(userIdParam, '用户 ID');
+  const rows = await communityRepo.listJoinedSections(userId);
+  return rows.map((item) => ({
+    ...item,
+    member_count: Number(item.member_count || 0),
+    topic_count: Number(item.topic_count || 0),
+  }));
+}
+
 // ==================== 社区消息提醒 ====================
 
 /**
@@ -390,6 +512,8 @@ module.exports = {
   listSections,
   addSection,
   toggleSectionJoin,
+  removeSection,
+  listJoinedSections,
   listNotifications,
   getUnreadNotificationCount,
 };
