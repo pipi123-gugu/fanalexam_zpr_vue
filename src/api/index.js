@@ -193,6 +193,12 @@ export const userApi = {
 /** AI 优化相关 */
 export const aiApi = {
   /**
+   * 管理员演示默认 API 配置（仅 demo 账号有值，普通账号返回 null）
+   */
+  defaultConfig() {
+    return client.get('/ai/default-config');
+  },
+  /**
    * 用用户自己的大模型配置优化提示词正文
    * @param {{title?:string, category?:string, platform?:string, content:string, aiConfig:{apiKey:string, baseUrl:string, model:string}}} payload
    */

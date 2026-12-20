@@ -5,7 +5,7 @@
  * 选择常用服务商预设或自定义，填写 API Key / 接口地址 / 模型名称。
  * 配置只写入当前浏览器 localStorage，调用时随单次请求发送给后端转发。
  */
-import { ref, watch, nextTick } from 'vue';
+import { ref, computed, watch, nextTick } from 'vue';
 import {
   AI_PRESETS,
   loadAiConfig,
@@ -18,6 +18,8 @@ import { toast } from '@/stores/toast';
 const props = defineProps({
   /** 是否显示弹窗（v-model） */
   modelValue: { type: Boolean, default: false },
+  /** 管理员演示默认 API 配置（仅 demo 账号有值，普通用户为 null） */
+  defaultConfig: { type: Object, default: null },
 });
 
 const emit = defineEmits(['update:modelValue', 'saved', 'removed']);
@@ -38,20 +40,32 @@ function findPresetByBaseUrl(baseUrl) {
   return AI_PRESETS.find((item) => item.baseUrl.toLowerCase() === normalized) || null;
 }
 
-/** 打开时回填已保存配置，没有则使用默认预设 */
+/** 是否正在使用演示默认配置（未保存到本地且表单未被改动） */
+const isDefaultPrefilled = computed(() => {
+  if (hasSaved.value || !props.defaultConfig) return false;
+  const def = props.defaultConfig;
+  return (
+    form.value.apiKey === def.apiKey &&
+    form.value.baseUrl === def.baseUrl &&
+    form.value.model === def.model
+  );
+});
+
+/** 打开时回填：已保存的个人配置 > 管理员演示默认 API > 默认预设 */
 function resetForm() {
   error.value = '';
   showKey.value = false;
   const saved = loadAiConfig();
   hasSaved.value = Boolean(saved);
 
-  if (saved) {
+  const fallback = saved || props.defaultConfig;
+  if (fallback) {
     form.value = {
-      apiKey: saved.apiKey,
-      baseUrl: saved.baseUrl,
-      model: saved.model,
+      apiKey: fallback.apiKey,
+      baseUrl: fallback.baseUrl,
+      model: fallback.model,
     };
-    const preset = findPresetByBaseUrl(saved.baseUrl);
+    const preset = findPresetByBaseUrl(fallback.baseUrl);
     provider.value = preset ? preset.id : 'custom';
   } else {
     const first = AI_PRESETS[0];
@@ -213,7 +227,10 @@ function handleClear() {
               />
             </div>
 
-            <p class="ai-note">
+            <p v-if="isDefaultPrefilled" class="ai-note">
+              已回填演示默认 API（仅管理员账号可用），可直接优化；也可改成你自己的配置后保存。
+            </p>
+            <p v-else class="ai-note">
               配置仅保存在当前浏览器，优化时随本次请求转发给模型服务，平台不做存储。
             </p>
             <p v-if="error" class="ai-error">{{ error }}</p>

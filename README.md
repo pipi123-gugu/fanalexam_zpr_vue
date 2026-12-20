@@ -41,7 +41,8 @@
 ### 1.4 AI 优化提示词
 
 - 发布 / 编辑页提供「AI 优化」与「AI 设置」：每位用户填写自己的大模型 API Key、接口地址与模型，调用兼容 OpenAI Chat Completions 协议的服务（内置 DeepSeek、通义千问、智谱 GLM、硅基流动、OpenAI 预设，也支持自定义）。
-- 模型配置仅保存在用户当前浏览器的 `localStorage`，随单次请求传给后端转发，服务端不保存密钥，费用由用户自己的模型账号承担。
+- 模型配置仅保存在用户当前浏览器的 `localStorage`，随单次请求传给后端转发，普通用户费用由自己的模型账号承担。
+- 管理员演示账号（默认 `demo`，可用 `AI_DEMO_USER` 修改）额外拥有「演示默认 API」：从服务端 `AI_API_KEY` / `AI_BASE_URL` / `AI_MODEL` 读取，打开「AI 设置」自动回填，也可直接点击「AI 优化」；该配置仅通过鉴权接口返回给演示账号，其它账号无法获取。清空服务端 `AI_API_KEY` 即可关闭此默认。当前为演示阶段保留，演示结束后建议清除。
 - 接口地址只接受 `https` 公网地址；API Key、模型名称与请求正文均在前后端校验。
 - 系统提示词要求保留全部 `{{变量}}` 占位符；服务端处理代码围栏，并在变量名被改动时自动重试一次，仍不一致则返回提示。
 - 优化结果以原文 / 优化后对比弹窗展示，由用户选择是否采用。
@@ -345,6 +346,7 @@ PromptWorkshop/（仓库根目录）
 
 | 方法 | 路径 | 鉴权 | 说明 |
 | --- | --- | --- | --- |
+| GET | `/ai/default-config` | 是 | 管理员演示默认 API 配置（仅演示账号有值，其他账号返回 `config: null`） |
 | POST | `/ai/optimize` | 是 | 使用请求内的用户模型配置优化提示词正文，返回优化结果与变量校验信息 |
 
 请求体：
@@ -364,7 +366,7 @@ PromptWorkshop/（仓库根目录）
 ```
 
 - `aiConfig` 三项必填：`apiKey` 长度 8~300 且不含空白，`baseUrl` 必须是 `https` 公网地址且不能包含账号密码，`model` 长度 1~100。
-- 服务端不读取环境变量中的任何大模型密钥，也不在日志中输出密钥。
+- 服务端不在日志中输出密钥。演示默认配置仅由 `GET /ai/default-config` 对演示账号（`AI_DEMO_USER`，默认 `demo`）返回，前端回填后随 `/ai/optimize` 请求传入。
 
 ---
 
@@ -385,7 +387,7 @@ npm run dev             # 默认监听 http://localhost:1968
 - `.env` 中 `DATABASE_URL` 为 Supabase Postgres 连接串，`JWT_SECRET` 在生产环境必须替换为随机密钥。
 - 可选初始化演示数据：查看 `backend/package.json` 中的 `seed:*` 脚本。
 - 本地开发时图片默认保存到 `backend/uploads/`；配置 `STORAGE_BUCKET`、`STORAGE_SUPABASE_URL`、`STORAGE_SERVICE_KEY` 后改为上传到 Supabase Storage。
-- 可选配置 `AI_TIMEOUT_MS`（单次大模型请求超时毫秒数，默认 45000）。大模型密钥由用户在前端自行填写，无需写入环境变量。
+- 大模型环境变量：普通用户由前端自行填写，无需服务端配置；演示阶段可选配置 `AI_API_KEY`、`AI_BASE_URL`、`AI_MODEL` 作为演示账号默认 API（`AI_DEMO_USER` 默认 `demo`，清空 `AI_API_KEY` 即关闭），并可用 `AI_TIMEOUT_MS` 设置单次请求超时（默认 45000）。
 
 ### 5.2 启动前端
 
@@ -421,7 +423,7 @@ npm run build
 线上接口基址：`https://nsobvdcbksqxfmgolzjq.supabase.co/functions/v1/api`
 
 1. 在 Supabase 项目 SQL Editor 中执行 `backend/src/db/schema.sql`（或本地执行 `npm run init-db`）。
-2. 在 Supabase 项目 Secrets 中配置：`DATABASE_URL`、`JWT_SECRET`、`JWT_EXPIRES_IN`、`CORS_ORIGIN`、`NODE_ENV`；图片上传需要 `STORAGE_BUCKET`、`STORAGE_SUPABASE_URL`、`STORAGE_SERVICE_KEY`。AI 优化由用户自带 API Key，无需配置模型密钥。
+2. 在 Supabase 项目 Secrets 中配置：`DATABASE_URL`、`JWT_SECRET`、`JWT_EXPIRES_IN`、`CORS_ORIGIN`、`NODE_ENV`；图片上传需要 `STORAGE_BUCKET`、`STORAGE_SUPABASE_URL`、`STORAGE_SERVICE_KEY`。普通用户自带 AI API Key；演示阶段可额外配置 `AI_API_KEY`、`AI_BASE_URL`、`AI_MODEL`（可选 `AI_DEMO_USER`）作为管理员演示默认 API，演示结束后删除这些 Secret 即可关闭。
 3. Supabase Storage 创建公共桶 `prompt-images`，用于保存上传的图片。
 4. 打包并部署 Edge Function：
 

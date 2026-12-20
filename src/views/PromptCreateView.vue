@@ -77,6 +77,8 @@ const aiOriginal = ref('');
 const aiResult = ref('');
 const aiConfigVisible = ref(false);
 const aiAutoOptimize = ref(false);
+/** 管理员演示默认 API：仅 demo 账号获取到，普通用户为 null */
+const defaultAiConfig = ref(null);
 
 /** 调用后端接口，用用户自备的模型配置优化正文，先展示对比结果由用户决定 */
 async function performOptimize(aiConfig) {
@@ -108,7 +110,18 @@ async function performOptimize(aiConfig) {
   }
 }
 
-/** 点击「AI 优化」：没配置过自己的模型 API 时先弹出配置窗，保存后自动继续 */
+/** 加载管理员演示默认 API 配置（普通用户拿不到，不影响使用自己的配置） */
+async function loadDefaultAiConfig() {
+  try {
+    const res = await aiApi.defaultConfig();
+    const config = res.data && res.data.config;
+    defaultAiConfig.value = isAiConfigComplete(config) ? config : null;
+  } catch (error) {
+    defaultAiConfig.value = null;
+  }
+}
+
+/** 点击「AI 优化」：优先用已保存的个人配置；演示账号可用默认 API；都没有则先弹配置窗 */
 function handleOptimize() {
   if (aiLoading.value) return;
   if (form.value.content.trim().length < 5) {
@@ -116,7 +129,7 @@ function handleOptimize() {
     return;
   }
 
-  const aiConfig = loadAiConfig();
+  const aiConfig = loadAiConfig() || defaultAiConfig.value;
   if (!isAiConfigComplete(aiConfig)) {
     aiAutoOptimize.value = true;
     toast.info('请先填写你自己的大模型 API 配置');
@@ -258,6 +271,7 @@ async function loadPromptForEdit() {
 }
 
 onMounted(async () => {
+  loadDefaultAiConfig();
   // 动态拉取分类白名单（同步后端最新分类体系），失败则用空列表兜底
   try {
     const res = await promptApi.options();
@@ -458,8 +472,12 @@ onMounted(async () => {
     <!-- 差异化功能 1：变量填充预览 -->
     <VariablePreview v-model="previewVisible" :content="form.content" />
 
-    <!-- 用户自己的大模型 API 配置 -->
-    <AiConfigDialog v-model="aiConfigVisible" @saved="handleAiConfigSaved" />
+    <!-- 用户自己的大模型 API 配置（管理员 demo 自动回填演示默认 API） -->
+    <AiConfigDialog
+      v-model="aiConfigVisible"
+      :default-config="defaultAiConfig"
+      @saved="handleAiConfigSaved"
+    />
 
     <!-- AI 优化结果对比弹窗 -->
     <Teleport to="body">
