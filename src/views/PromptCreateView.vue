@@ -15,7 +15,9 @@
 import { ref, computed, onMounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import VariablePreview from '@/components/VariablePreview.vue';
+import AiConfigDialog from '@/components/AiConfigDialog.vue';
 import { promptApi, uploadApi, aiApi } from '@/api';
+import { loadAiConfig, isAiConfigComplete } from '@/utils/aiConfig';
 import { toast } from '@/stores/toast';
 
 const route = useRoute();
@@ -68,14 +70,16 @@ const variableCount = computed(() => {
 
 const previewVisible = ref(false);
 
-// ---------------- AI 优化 ----------------
+// ---------------- AI 优化（使用用户自己的模型配置） ----------------
 const aiLoading = ref(false);
 const aiDialogVisible = ref(false);
 const aiOriginal = ref('');
 const aiResult = ref('');
+const aiConfigVisible = ref(false);
+const aiAutoOptimize = ref(false);
 
-/** 调用后端大模型接口优化正文，先展示对比结果，由用户决定是否替换 */
-async function handleOptimize() {
+/** 调用后端接口，用用户自备的模型配置优化正文，先展示对比结果由用户决定 */
+async function performOptimize(aiConfig) {
   if (aiLoading.value) return;
   if (form.value.content.trim().length < 5) {
     toast.error('请先填写提示词正文（至少 5 个字符）');
@@ -89,6 +93,7 @@ async function handleOptimize() {
       category: form.value.category,
       platform: form.value.platform,
       content: form.value.content,
+      aiConfig,
     });
     aiOriginal.value = form.value.content;
     aiResult.value = res.data.content;
@@ -101,6 +106,37 @@ async function handleOptimize() {
   } finally {
     aiLoading.value = false;
   }
+}
+
+/** 点击「AI 优化」：没配置过自己的模型 API 时先弹出配置窗，保存后自动继续 */
+function handleOptimize() {
+  if (aiLoading.value) return;
+  if (form.value.content.trim().length < 5) {
+    toast.error('请先填写提示词正文（至少 5 个字符）');
+    return;
+  }
+
+  const aiConfig = loadAiConfig();
+  if (!isAiConfigComplete(aiConfig)) {
+    aiAutoOptimize.value = true;
+    toast.info('请先填写你自己的大模型 API 配置');
+    aiConfigVisible.value = true;
+    return;
+  }
+  performOptimize(aiConfig);
+}
+
+/** 打开配置弹窗（仅查看/修改，不自动触发优化） */
+function openAiSettings() {
+  aiAutoOptimize.value = false;
+  aiConfigVisible.value = true;
+}
+
+/** 配置保存成功：如果是由「AI 优化」引导打开的，立即继续优化 */
+function handleAiConfigSaved(aiConfig) {
+  if (!aiAutoOptimize.value) return;
+  aiAutoOptimize.value = false;
+  performOptimize(aiConfig);
 }
 
 /** 采用优化结果：覆盖正文，用户随后可继续编辑或直接发布 */
@@ -292,11 +328,20 @@ onMounted(async () => {
                 class="btn btn-ghost btn-sm"
                 type="button"
                 :disabled="aiLoading || submitting"
-                title="调用大模型优化提示词正文"
+                title="使用你自己的大模型 API 优化提示词正文"
                 @click="handleOptimize"
               >
                 <span v-if="aiLoading" class="spinner spinner--sm"></span>
                 {{ aiLoading ? 'AI 优化中…' : 'AI 优化' }}
+              </button>
+              <button
+                class="btn btn-ghost btn-sm"
+                type="button"
+                :disabled="aiLoading || submitting"
+                title="配置你自己的 API Key、接口地址与模型"
+                @click="openAiSettings"
+              >
+                AI 设置
               </button>
               <button
                 class="btn btn-ghost btn-sm"
@@ -412,6 +457,9 @@ onMounted(async () => {
 
     <!-- 差异化功能 1：变量填充预览 -->
     <VariablePreview v-model="previewVisible" :content="form.content" />
+
+    <!-- 用户自己的大模型 API 配置 -->
+    <AiConfigDialog v-model="aiConfigVisible" @saved="handleAiConfigSaved" />
 
     <!-- AI 优化结果对比弹窗 -->
     <Teleport to="body">

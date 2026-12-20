@@ -193,8 +193,8 @@ export const userApi = {
 /** AI 优化相关 */
 export const aiApi = {
   /**
-   * 用大模型优化提示词正文
-   * @param {{title?:string, category?:string, platform?:string, content:string}} payload
+   * 用用户自己的大模型配置优化提示词正文
+   * @param {{title?:string, category?:string, platform?:string, content:string, aiConfig:{apiKey:string, baseUrl:string, model:string}}} payload
    */
   optimize(payload) {
     // 大模型生成耗时比普通接口长，单独放宽超时时间
